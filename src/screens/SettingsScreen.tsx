@@ -63,12 +63,25 @@ const QUALITY_OPTIONS: { key: AudioQuality; label: string; detail: string }[] = 
   { key: 'lossless', label: 'Lossless', detail: 'FLAC/ALAC butuh sumber lossless · pakai kualitas terbaik dulu' },
 ];
 
+type ScreenKey =
+  | 'account'
+  | 'listenTogether'
+  | 'appearance'
+  | 'home'
+  | 'playback'
+  | 'storage'
+  | 'general'
+  | 'data'
+  | 'advanced';
+
 export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const { library } = useLibrary();
   const { settings, setSetting } = useSettings();
   const { sleepTimer, setSleepTimer } = usePlayer();
   const t = createT(settings.language);
 
+  const [query, setQuery] = useState('');
+  const [screen, setScreen] = useState<ScreenKey | null>(null);
   const [picker, setPicker] = useState<PickerKey | null>(null);
   const [offlineCount, setOfflineCount] = useState(0);
   const [offlineBytes, setOfflineBytes] = useState(0);
@@ -181,25 +194,244 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     ]);
   };
 
-  return (
-    <View style={styles.root}>
+  const userName = settings.userName || 'username';
+
+  const menuGroups: { title: string | null; items: { key: ScreenKey; icon: keyof typeof Ionicons.glyphMap; label: string; subtitle: string }[] }[] = [
+    {
+      title: null,
+      items: [
+        { key: 'account', icon: 'person-circle-outline', label: 'Akun & integrasi', subtitle: `@${userName}` },
+        { key: 'listenTogether', icon: 'people-outline', label: 'Dengar bersama', subtitle: 'Bagikan kode dan putar musik yang sama, serempak' },
+      ],
+    },
+    {
+      title: 'TAMPILAN',
+      items: [
+        { key: 'appearance', icon: 'color-palette-outline', label: 'Tampilan', subtitle: 'Tema, pemutar, sampul dan lirik' },
+        { key: 'home', icon: 'home-outline', label: 'Beranda', subtitle: 'Speed Dial, mix dan artis' },
+      ],
+    },
+    {
+      title: 'MENDENGARKAN',
+      items: [
+        { key: 'playback', icon: 'play-circle-outline', label: 'Pemutaran', subtitle: 'Kualitas suara, sumber, crossfade dan equalizer' },
+        { key: 'storage', icon: 'folder-outline', label: 'Penyimpanan', subtitle: 'Unduhan, musik lokal dan cache' },
+      ],
+    },
+    {
+      title: 'APLIKASI',
+      items: [
+        { key: 'general', icon: 'settings-outline', label: 'Umum', subtitle: 'Bahasa, antrean, pemutar dan performa' },
+        { key: 'data', icon: 'shield-checkmark-outline', label: 'Data Anda', subtitle: 'Replay, ekspor dan impor' },
+      ],
+    },
+    {
+      title: 'TENTANG',
+      items: [
+        { key: 'advanced', icon: 'construct-outline', label: 'Opsi lanjutan', subtitle: 'Penyelarasan, Best Part, statistik dan ikon' },
+      ],
+    },
+  ];
+
+  const q = query.trim().toLowerCase();
+  const filteredGroups = menuGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (it) =>
+          !q ||
+          it.label.toLowerCase().includes(q) ||
+          it.subtitle.toLowerCase().includes(q),
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
+
+  const renderHeader = (title: string, onBackPress: () => void) => (
+    <View style={styles.header}>
+      <Pressable onPress={onBackPress} hitSlop={12} style={styles.backCircle}>
+        <Ionicons name="chevron-back" size={20} color={colors.text} />
+      </Pressable>
+      <Text style={styles.headerTitle}>{title}</Text>
+    </View>
+  );
+
+  const renderMain = () => (
+    <>
       <View style={styles.header}>
-        <Pressable onPress={onBack} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={colors.text} />
+        <Pressable onPress={onBack} hitSlop={12} style={styles.backCircle}>
+          <Ionicons name="chevron-back" size={20} color={colors.text} />
         </Pressable>
-        <Text style={styles.headerTitle}>{t('settings')}</Text>
-        <View style={{ width: 26 }} />
+        <Text style={styles.headerTitle}>Pengaturan</Text>
+      </View>
+
+      <View style={styles.searchWrap}>
+        <Ionicons name="search-outline" size={18} color={colors.textFaint} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Cari pengaturan"
+          placeholderTextColor={colors.textFaint}
+          value={query}
+          onChangeText={setQuery}
+        />
+        <Ionicons name="mic-outline" size={18} color={colors.textFaint} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* ------------------------------ Library ----------------------------- */}
-        <Group label={t('library')}>
-          <Row icon="heart" label={t('likedSongs')} value={String(likedCount)} />
-          <Divider />
-          <Row icon="albums" label={t('playlists')} value={String(playlistCount)} />
-        </Group>
+        {filteredGroups.map((g, gi) => (
+          <View key={gi}>
+            {g.title ? <Text style={styles.groupLabel}>{g.title}</Text> : null}
+            <Glass style={styles.group} radius={20} intensity={30}>
+              {g.items.map((it, idx) => (
+                <React.Fragment key={it.key}>
+                  {idx > 0 ? <Divider /> : null}
+                  <MenuRow
+                    icon={it.icon}
+                    label={it.label}
+                    subtitle={it.subtitle}
+                    onPress={() => setScreen(it.key)}
+                  />
+                </React.Fragment>
+              ))}
+            </Glass>
+          </View>
+        ))}
 
-        {/* ----------------------------- Playback ----------------------------- */}
+        <Text style={styles.footerTitle}>{DEVELOPER.app} · {APP_VERSION}</Text>
+        <Text style={styles.footerCredit}>Developed by {DEVELOPER.name}</Text>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderAccount = () => (
+    <>
+      {renderHeader('Akun & integrasi', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Group label={t('sources')}>
+          {settings.addons.map((a) => (
+            <React.Fragment key={a.url}>
+              <AddonRow name={a.name} url={a.url} onRemove={() => removeAddon(a)} />
+              <Divider />
+            </React.Fragment>
+          ))}
+          <Row
+            icon="add-circle-outline"
+            label="Tambah addon"
+            value="Server HTTP"
+            accent
+            onPress={() => setAddonOpen(true)}
+          />
+          <Divider />
+          <Row
+            icon="musical-notes"
+            label="JioSaavn"
+            value={settings.jiosaavnEnabled ? 'Aktif' : 'Nonaktif'}
+            onPress={toggleJioSaavn}
+          />
+          <Divider />
+          <Row icon="logo-youtube" label="YouTube Music" value="Backend lokal" />
+          <Divider />
+          <Row icon="musical-notes-outline" label={t('music')} value="Audius · Archive" />
+          <Divider />
+          <Row icon="text-outline" label={t('lyrics')} value="LRCLIB" />
+          <Divider />
+          <Row icon="mic-outline" label={t('podcasts')} value="Apple · RSS" />
+        </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderListenTogether = () => (
+    <>
+      {renderHeader('Dengar bersama', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Text style={styles.placeholder}>Fitur ini akan segera hadir.</Text>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderAppearance = () => (
+    <>
+      {renderHeader('Tampilan', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Group label={t('audio')}>
+          <Toggle
+            icon="options-outline"
+            label={t('normalizeVolume')}
+            value={settings.normalizeVolume}
+            onChange={(v) => setSetting('normalizeVolume', v)}
+            hint="UI only – native DSP not available yet."
+          />
+          <Divider />
+          <Toggle
+            icon="volume-mute-outline"
+            label={t('monoAudio')}
+            value={settings.monoAudio}
+            onChange={(v) => setSetting('monoAudio', v)}
+            hint="UI only – native DSP not available yet."
+          />
+          <Divider />
+          <Toggle
+            icon="bar-chart-outline"
+            label={t('equalizer')}
+            value={settings.equalizerEnabled}
+            onChange={(v) => setSetting('equalizerEnabled', v)}
+            hint="UI only – native DSP not available yet."
+          />
+          <Divider />
+          <Toggle
+            icon="pulse-outline"
+            label={t('showStats')}
+            value={settings.showStats}
+            onChange={(v) => setSetting('showStats', v)}
+            hint="Tampilkan sumber, kualitas, dan format audio di pemutar."
+          />
+          <Divider />
+          <Toggle
+            icon="leaf-outline"
+            label={t('reduceAnimations')}
+            value={settings.reduceAnimations}
+            onChange={(v) => setSetting('reduceAnimations', v)}
+            hint="Matikan animasi sampul di layar pemutar."
+          />
+        </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderHome = () => (
+    <>
+      {renderHeader('Beranda', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Group label={t('playback')}>
+          <Toggle
+            icon="play-forward-outline"
+            label={t('autoplay')}
+            value={settings.autoplay}
+            onChange={(v) => setSetting('autoplay', v)}
+            hint="Lanjut memutar lagu terkait saat antrean habis."
+          />
+          <Divider />
+          <Toggle
+            icon="git-merge-outline"
+            label={t('automix')}
+            value={settings.automix}
+            onChange={(v) => setSetting('automix', v)}
+            hint="Mengatur transisi dan crossfade setiap lagu."
+          />
+        </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderPlayback = () => (
+    <>
+      {renderHeader('Pemutaran', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Group label={t('playback')}>
           <Row
             icon="language-outline"
@@ -248,7 +480,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             label={t('automix')}
             value={settings.automix}
             onChange={(v) => setSetting('automix', v)}
-            hint="Mengatur transisi dan crossfade setiap lagu. Nonaktifkan jika ponsel panas atau pemutaran tersendat."
+            hint="Mengatur transisi dan crossfade setiap lagu."
           />
           <Divider />
           <Row
@@ -258,8 +490,6 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             onPress={() => setPicker('crossfade')}
           />
         </Group>
-
-        {/* ------------------------------- Audio ------------------------------ */}
         <Group label={t('audio')}>
           <Toggle
             icon="options-outline"
@@ -284,25 +514,16 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             onChange={(v) => setSetting('equalizerEnabled', v)}
             hint="UI only – native DSP not available yet."
           />
-          <Divider />
-          <Toggle
-            icon="pulse-outline"
-            label={t('showStats')}
-            value={settings.showStats}
-            onChange={(v) => setSetting('showStats', v)}
-            hint="Tampilkan sumber, kualitas, dan format audio di pemutar."
-          />
-          <Divider />
-          <Toggle
-            icon="leaf-outline"
-            label={t('reduceAnimations')}
-            value={settings.reduceAnimations}
-            onChange={(v) => setSetting('reduceAnimations', v)}
-            hint="Matikan animasi sampul di layar pemutar."
-          />
         </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
 
-        {/* ------------------------------ Storage ----------------------------- */}
+  const renderStorage = () => (
+    <>
+      {renderHeader('Penyimpanan', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Group label="Storage">
           <Row
             icon="cloud-download-outline"
@@ -323,40 +544,55 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             </>
           ) : null}
         </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
 
-        {/* ------------------------------ Sources ----------------------------- */}
-        <Group label={t('sources')}>
-          {settings.addons.map((a) => (
-            <React.Fragment key={a.url}>
-              <AddonRow name={a.name} url={a.url} onRemove={() => removeAddon(a)} />
-              <Divider />
-            </React.Fragment>
-          ))}
+  const renderGeneral = () => (
+    <>
+      {renderHeader('Umum', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Group label={t('library')}>
           <Row
-            icon="add-circle-outline"
-            label="Tambah addon"
-            value="Server HTTP"
-            accent
-            onPress={() => setAddonOpen(true)}
+            icon="language-outline"
+            label={t('language')}
+            value={settings.language === 'en' ? 'English' : 'Bahasa Indonesia'}
+            onPress={() => setPicker('language')}
           />
           <Divider />
-          <Row
-            icon="musical-notes"
-            label="JioSaavn"
-            value={settings.jiosaavnEnabled ? 'Aktif' : 'Nonaktif'}
-            onPress={toggleJioSaavn}
+          <Toggle
+            icon="leaf-outline"
+            label={t('reduceAnimations')}
+            value={settings.reduceAnimations}
+            onChange={(v) => setSetting('reduceAnimations', v)}
+            hint="Matikan animasi sampul di layar pemutar."
           />
-          <Divider />
-          <Row icon="logo-youtube" label="YouTube Music" value="Backend lokal" />
-          <Divider />
-          <Row icon="musical-notes-outline" label={t('music')} value="Audius · Archive" />
-          <Divider />
-          <Row icon="text-outline" label={t('lyrics')} value="LRCLIB" />
-          <Divider />
-          <Row icon="mic-outline" label={t('podcasts')} value="Apple · RSS" />
         </Group>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
 
-        {/* ------------------------------- About ------------------------------ */}
+  const renderData = () => (
+    <>
+      {renderHeader('Data Anda', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Group label={t('library')}>
+          <Row icon="heart" label={t('likedSongs')} value={String(likedCount)} />
+          <Divider />
+          <Row icon="albums" label={t('playlists')} value={String(playlistCount)} />
+        </Group>
+        <Text style={styles.placeholder}>Ekspor dan impor data akan segera hadir.</Text>
+        <View style={{ height: 130 }} />
+      </ScrollView>
+    </>
+  );
+
+  const renderAdvanced = () => (
+    <>
+      {renderHeader('Opsi lanjutan', () => setScreen(null))}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Group label={t('about')}>
           <Row icon="information-circle-outline" label={t('version')} value={APP_VERSION} />
           <Divider />
@@ -372,13 +608,25 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             onPress={() => openLink(DEVELOPER.instagramUrl)}
           />
         </Group>
-
-        <Text style={styles.copyright}>
-          © {DEVELOPER.year} {DEVELOPER.app} · Developed by {DEVELOPER.name}
-        </Text>
         <View style={{ height: 130 }} />
       </ScrollView>
+    </>
+  );
 
+  let content: React.ReactNode = renderMain();
+  if (screen === 'account') content = renderAccount();
+  else if (screen === 'listenTogether') content = renderListenTogether();
+  else if (screen === 'appearance') content = renderAppearance();
+  else if (screen === 'home') content = renderHome();
+  else if (screen === 'playback') content = renderPlayback();
+  else if (screen === 'storage') content = renderStorage();
+  else if (screen === 'general') content = renderGeneral();
+  else if (screen === 'data') content = renderData();
+  else if (screen === 'advanced') content = renderAdvanced();
+
+  return (
+    <View style={styles.root}>
+      {content}
       <OptionPicker
         open={picker !== null}
         title={
@@ -388,7 +636,9 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               ? t('audioQuality')
               : picker === 'speed'
                 ? t('playbackSpeed')
-                : t('sleepTimer')
+                : picker === 'sleep'
+                  ? t('sleepTimer')
+                  : t('crossfade')
         }
         note={
           picker === 'language'
@@ -397,7 +647,9 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               ? 'Pilih kualitas streaming. Untuk YouTube Music, tersedia AAC ~48 kbps (Low) dan ~128 kbps (Medium/High).'
               : picker === 'speed'
                 ? 'Kecepatan 0.5x sampai 2.0x. Nada suara tetap dijaga (pitch correction).'
-                : 'Pemutaran berhenti otomatis setelah waktu habis atau di akhir lagu.'
+                : picker === 'crossfade'
+                  ? undefined
+                  : 'Pemutaran berhenti otomatis setelah waktu habis atau di akhir lagu.'
         }
         options={
           picker === 'language'
@@ -418,11 +670,11 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             ? settings.language
             : picker === 'quality'
               ? settings.audioQuality
-                              : picker === 'speed'
-                  ? String(settings.playbackSpeed)
-                  : picker === 'crossfade'
-                    ? String(settings.crossfadeSeconds)
-                    : sleepTimer
+              : picker === 'speed'
+                ? String(settings.playbackSpeed)
+                : picker === 'crossfade'
+                  ? String(settings.crossfadeSeconds)
+                  : sleepTimer
         }
         onSelect={(key) => {
           if (picker === 'language') setSetting('language', key as Language);
@@ -484,10 +736,36 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   return (
     <>
       <Text style={styles.groupLabel}>{label}</Text>
-      <Glass style={styles.group} radius={radius.md} intensity={30}>
+      <Glass style={styles.group} radius={20} intensity={30}>
         {children}
       </Glass>
     </>
+  );
+}
+
+function MenuRow({
+  icon,
+  label,
+  subtitle,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  subtitle: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.menuRow, pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] }]}
+    >
+      <Ionicons name={icon} size={20} color={colors.text} />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.menuLabel}>{label}</Text>
+        <Text style={styles.menuSubtitle}>{subtitle}</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+    </Pressable>
   );
 }
 
@@ -628,11 +906,35 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xxl + spacing.lg,
     paddingBottom: spacing.md,
   },
-  headerTitle: { color: colors.text, fontSize: 18, fontWeight: '800', flex: 1, letterSpacing: -0.3 },
+  backCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: { color: colors.text, fontSize: 26, fontWeight: '800', flex: 1, letterSpacing: -0.5 },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 14,
+    backgroundColor: '#1c1c1e',
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 15,
+  },
   content: { paddingHorizontal: spacing.lg },
   groupLabel: {
     color: colors.textFaint,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.1,
     textTransform: 'uppercase',
@@ -641,6 +943,14 @@ const styles = StyleSheet.create({
     marginLeft: spacing.xs,
   },
   group: { paddingHorizontal: spacing.md },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  menuLabel: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  menuSubtitle: { color: colors.textDim, fontSize: 14, marginTop: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -655,19 +965,23 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.10)',
     marginLeft: spacing.md + 18,
   },
-  soonBadge: {
-    borderRadius: 3,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.textFaint,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-  },
-  soonText: { color: colors.textFaint, fontSize: 8, fontWeight: '800', letterSpacing: 0.5 },
-  copyright: {
+  footerTitle: {
     color: colors.textDim,
-    fontSize: 11,
+    fontSize: 12,
     textAlign: 'center',
     marginTop: spacing.xxl,
+  },
+  footerCredit: {
+    color: colors.textFaint,
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+  },
+  placeholder: {
+    color: colors.textDim,
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: spacing.xl,
   },
   backdrop: {
     flex: 1,
