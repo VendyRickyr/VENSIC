@@ -1,7 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
-export type Language = 'en' | 'id';
+export type LanguageCode =
+  | 'id' | 'en' | 'ms' | 'es' | 'pt' | 'fr' | 'de' | 'it' | 'nl' | 'ru'
+  | 'uk' | 'pl' | 'tr' | 'ar' | 'fa' | 'hi' | 'bn' | 'th' | 'vi' | 'fil'
+  | 'ja' | 'ko' | 'zh-Hans' | 'zh-Hant';
+export type Language = 'auto' | LanguageCode;
 
 export type AudioQuality = 'low' | 'medium' | 'high' | 'lossless';
 
@@ -24,10 +28,11 @@ export type Settings = {
   equalizerEnabled: boolean;
   onboardingComplete: boolean;
   userName: string;
+  podcastVideoDisabled: boolean;
 };
 
 export const defaultSettings: Settings = {
-  language: 'en',
+  language: 'auto',
   canvasEnabled: true,
   autoplay: true,
   automix: false,
@@ -43,6 +48,7 @@ export const defaultSettings: Settings = {
   equalizerEnabled: false,
   onboardingComplete: false,
   userName: '',
+  podcastVideoDisabled: false,
 };
 
 export const QUALITY_LABELS: Record<AudioQuality, string> = {
@@ -84,7 +90,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         setSettings({
           ...defaultSettings,
           ...saved,
-          language: saved.language === 'id' ? 'id' : 'en',
+          language: typeof saved.language === 'string' ? (saved.language as Language) : 'auto',
           audioQuality: migrateQuality(saved.audioQuality),
           addons: Array.isArray(saved.addons) ? (saved.addons as AddonSource[]) : [],
           crossfadeSeconds:
@@ -97,6 +103,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               ? true // existing install: skip onboarding
               : saved.onboardingComplete === true,
           userName: typeof saved.userName === 'string' ? saved.userName : '',
+          podcastVideoDisabled: saved.podcastVideoDisabled === true,
         });
       })
       .catch(() => {})

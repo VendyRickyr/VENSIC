@@ -10,7 +10,7 @@ export type PodcastShow = {
   id: string;
   title: string;
   author: string;
-  artwork: string | null;
+  artwork: string | number | null;
   feedUrl: string | null;
   episodeCount: number;
   genre: string | null;
@@ -23,10 +23,23 @@ export type PodcastEpisode = {
   audioUrl: string;
   duration: number;
   publishedAt: number;
-  artwork: string | null;
+  artwork: string | number | null;
   /** podcast show this episode belongs to */
   showTitle: string;
   showId: string;
+  /** true when the feed exposes a playable video rendition */
+  hasVideo: boolean;
+  /** detected video sources (empty when audio-only) */
+  videoSources: VideoSource[];
+  /** mock download sizes in MB */
+  downloadSizes?: { audio: number; video: number };
+};
+
+export type VideoSource = {
+  kind: 'mp4' | 'hls';
+  url: string;
+  width?: number;
+  height?: number;
 };
 
 type ItunesResult = {
@@ -68,11 +81,21 @@ export async function searchShows(term: string, limit = 24): Promise<PodcastShow
     }));
 }
 
-/** Top shows for a genre — iTunes charts, free. */
-export async function fetchTopShows(limit = 20, genreId = 1318): Promise<PodcastShow[]> {
+/** Top shows for a genre — iTunes charts, free.
+ *
+ * `country` selects the iTunes storefront. The Indonesian charts are mostly
+ * local creators, but genre-filtered charts there still return global shows,
+ * so the caller can request genre 0 ("all") to get the local top list.
+ */
+export async function fetchTopShows(
+  limit = 20,
+  genreId = 1318,
+  country = 'us',
+): Promise<PodcastShow[]> {
   // 1318 = Technology. Chart endpoint needs no key.
+  const genrePart = genreId > 0 ? `/genre=${genreId}` : '';
   const res = await fetch(
-    `https://itunes.apple.com/us/rss/toppodcasts/limit=${limit}/genre=${genreId}/json`,
+    `https://itunes.apple.com/${country}/rss/toppodcasts/limit=${limit}${genrePart}/json`,
     { headers: { Accept: 'application/json' } },
   );
   if (!res.ok) throw new Error(`Charts request failed (${res.status})`);
@@ -91,7 +114,7 @@ export async function fetchTopShows(limit = 20, genreId = 1318): Promise<Podcast
       artwork: e['im:image']?.[e['im:image'].length - 1]?.label ?? null,
       feedUrl: null, // charts don't include feedUrl; resolved via searchShows on open
       episodeCount: 0,
-      genre: extractText(e.category?.attributes?.label ?? null) ?? null,
+      genre: e.category?.attributes?.label ?? null,
     };
   });
 }
@@ -184,6 +207,60 @@ function parseDuration(raw: string | null): number {
   return Number(s) || 0;
 }
 
+/** Detect a video rendition inside one RSS <item> block. */
+export function findVideoSources(itemXml: string): VideoSource[] {
+  const sources: VideoSource[] = [];
+
+  // 1) Podcasting 2.0 <podcast:alternateEnclosure type="video/...">
+  const altRe = /<podcast:alternateEnclosure[^>]*>/gi;
+  for (const m of itemXml.matchAll(altRe)) {
+    const tagText = m[0];
+    const type = (tagText.match(/\btype="([^"]*)"/i)?.[1] ?? '').toLowerCase();
+    // Video renditions announce themselves as video/* or application/x-mpegURL (HLS).
+    const isVideo = type.startsWith('video/') || type.includes('mpegurl');
+    if (!isVideo) continue;
+
+    const heightAttr = Number(tagText.match(/\bheight="(\d+)"/i)?.[1] ?? 0) || undefined;
+    // source uri may be an attribute or a child <podcast:source uri="...">
+    const inlineUri = tagText.match(/\buri="([^"]*)"/i)?.[1];
+    const childUris = [
+      ...itemXml
+        .slice(m.index ?? 0)
+        .matchAll(/<podcast:source[^>]*\buri="([^"]*)"/gi),
+    ].map((s) => s[1]);
+
+    for (const uri of [inlineUri, ...childUris].filter(Boolean) as string[]) {
+      const clean = decodeEntities(uri);
+      if (!clean || sources.some((s) => s.url === clean)) continue;
+      sources.push({
+        kind: clean.includes('.m3u8') || type.includes('mpegurl') ? 'hls' : 'mp4',
+        url: clean,
+        height: heightAttr,
+      });
+      break; // first source per alternateEnclosure
+    }
+  }
+
+  // 2) Media RSS <media:content medium="video"> or type="video/*"
+  for (const m of itemXml.matchAll(/<media:content[^>]*>/gi)) {
+    const tagText = m[0];
+    const type = (tagText.match(/\btype="([^"]*)"/i)?.[1] ?? '').toLowerCase();
+    const medium = (tagText.match(/\bmedium="([^"]*)"/i)?.[1] ?? '').toLowerCase();
+    const url = tagText.match(/\burl="([^"]*)"/i)?.[1];
+    if (!url) continue;
+    if (!type.startsWith('video/') && medium !== 'video') continue;
+    const clean = decodeEntities(url);
+    if (sources.some((s) => s.url === clean)) continue;
+    sources.push({
+      kind: clean.includes('.m3u8') ? 'hls' : 'mp4',
+      url: clean,
+      height: Number(tagText.match(/\bheight="(\d+)"/i)?.[1] ?? 0) || undefined,
+    });
+  }
+
+  return sources;
+}
+
 export async function fetchEpisodes(show: PodcastShow, limit = 40): Promise<PodcastEpisode[]> {
   let feedUrl = show.feedUrl;
   if (!feedUrl) {
@@ -199,7 +276,9 @@ export async function fetchEpisodes(show: PodcastShow, limit = 40): Promise<Podc
   const xml = await res.text();
 
   const channelArt = attr(xml, 'itunes:image', 'href');
-  const items = xml.split(/<item(?:\s[^>]*)?>/i).slice(1, limit + 1);
+  // Feed order is not reliable: some feeds are newest-first, others oldest-first.
+  // Parse every item, then keep the newest `limit` by publication date.
+  const items = xml.split(/<item(?:\s[^>]*)?>/i).slice(1);
 
   const episodes: PodcastEpisode[] = [];
   items.forEach((item, i) => {
@@ -212,6 +291,7 @@ export async function fetchEpisodes(show: PodcastShow, limit = 40): Promise<Podc
     const pub = tagContent(body, 'pubDate');
     const publishedAt = pub ? Date.parse(pub) : NaN;
     const guid = tagContent(body, 'guid') ?? `${show.id}_${i}`;
+    const videoSources = findVideoSources(body);
 
     episodes.push({
       id: guid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) || `${show.id}_${i}`,
@@ -223,10 +303,14 @@ export async function fetchEpisodes(show: PodcastShow, limit = 40): Promise<Podc
       artwork: attr(body, 'itunes:image', 'href') ?? channelArt ?? show.artwork,
       showTitle: show.title,
       showId: show.id,
+      hasVideo: videoSources.length > 0,
+      videoSources,
     });
   });
 
-  return episodes;
+  // Newest first, whatever order the feed declares, then cap the list.
+  episodes.sort((a, b) => b.publishedAt - a.publishedAt);
+  return episodes.slice(0, limit);
 }
 
 export function formatPublished(ts: number): string {

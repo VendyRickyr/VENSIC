@@ -1,0 +1,110 @@
+{
+  "common": {
+    "back": "Back",
+    "close": "Close",
+    "save": "Save",
+    "cancel": "Cancel",
+    "loading": "Loading...",
+    "error": "Error",
+    "retry": "Retry",
+    "search": "Search",
+    "settings": "Settings",
+    "account": "Account"
+  },
+  "nav": {
+    "home": "Home",
+    "search": "Search",
+    "discover": "Discover",
+    "podcasts": "Podcasts",
+    "library": "Library"
+  },
+  "home": {
+    "greeting_morning": "Good morning",
+    "greeting_afternoon": "Good afternoon",
+    "greeting_evening": "Good evening",
+    "greeting_night": "Good night",
+    "ready": "Ready to listen?",
+    "quick_picks": "Quick picks",
+    "listen_again": "Listen again",
+    "mix_for_you": "Mix for you",
+    "because_you_listened": "Because you listened to {{artist}}",
+    "trending_now": "Trending now",
+    "mood": "Mood",
+    "continue_podcast": "Continue podcast",
+    "new_releases": "New releases"
+  },
+  "settings": {
+    "title": "Settings",
+    "general": "General",
+    "language": "Language",
+    "language_auto": "Automatic (device language)",
+    "appearance": "Appearance",
+    "audio": "Audio",
+    "account": "Account & integrations"
+  },
+  "account": {
+    "switch_account": "Switch account",
+    "manage_account": "Manage account",
+    "add_account": "Add account",
+    "google_ytm": "Google / YouTube Music",
+    "spotify": "Spotify"
+  },
+  "player": {
+    "play": "Play",
+    "pause": "Pause",
+    "next": "Next",
+    "previous": "Previous"
+  },
+  "podcasts": {
+    "title": "Podcasts",
+    "continue_listening": "Continue listening",
+    "your_shows": "Your shows",
+    "new_episodes": "New episodes",
+    "recommended": "Recommended",
+    "categories": "Categories",
+    "popular_shows": "Popular shows",
+    "latest_episodes": "Latest episodes"
+  },
+  "library": {
+    "title": "Library",
+    "playlists": "Playlists",
+    "liked": "Liked",
+    "recent": "Recent",
+    "local_music": "Local music"
+  },
+  "moods": {
+    "relax": "Relax",
+    "focus": "Focus",
+    "workout": "Workout",
+    "commute": "Commute",
+    "party": "Party"
+  },
+  "onboarding": {
+    "welcome": "Welcome to Vensic",
+    "tagline": "Your music, your way.",
+    "name_prompt": "What should we call you?",
+    "name_placeholder": "Your name",
+    "next": "Next",
+    "skip": "Skip",
+    "language_title": "Choose language",
+    "account_title": "Sign in (optional)",
+    "account_desc": "Sign in with Google for personalized recommendations, playlists, and profile photo.",
+    "google": "Sign in with Google",
+    "continue_guest": "Continue without account",
+    "genres_title": "Pick your favorites",
+    "genres_desc": "Choose genres or artists you like.",
+    "done_title": "Welcome, {{name}}",
+    "start": "Start listening"
+  },
+  "update": {
+    "title": "Update available",
+    "version": "VENSIC version {{version}}",
+    "update_now": "Update now",
+    "later": "Later",
+    "updating": "Updating...",
+    "done": "VENSIC is now version {{version}}",
+    "check": "Check for updates",
+    "up_to_date": "Already up to date",
+    "whats_new": "What's new"
+  }
+}

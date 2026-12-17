@@ -5,82 +5,45 @@ import {
   StyleSheet,
   Pressable,
   Modal,
-  ImageBackground,
-  Dimensions,
+  Image,
+  Platform,
   Alert,
   ScrollView,
+  useWindowDimensions,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
+import { LinearGradient } from 'expo-linear-gradient';
+import { ScrubBar } from './ScrubBar';
+import { QueueSheet } from './QueueSheet';
 import Animated, {
   Easing,
   FadeIn,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withTiming,
-  interpolate,
 } from 'react-native-reanimated';
 import { useLibrary, usePlayer } from '../state';
+import { fetchLyrics, activeLineIndex } from '../lyrics';
+import { saveOffline, removeOffline, listOffline } from '../offline';
+import { QUALITY_LABELS, useSettings } from '../settings';
 import { colors, radius, spacing } from '../theme';
 import { formatCount, formatTime } from '../format';
-import { Glass } from './Glass';
 import { LyricsView } from './LyricsView';
-
-const { width } = Dimensions.get('window');
-const ART = Math.min(width - spacing.xl * 2, 300);
+import { Glass } from './Glass';
 
 type Pane = 'art' | 'lyrics';
 
-function SpinningArt({ uri }: { uri: string | null }) {
+function MenuRow({ icon, label, value, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; value?: string; onPress: () => void }) {
   return (
-    <Animated.View entering={FadeIn.duration(420)} style={styles.artShadow}>
-      {uri ? (
-        <ImageBackground
-          source={{ uri }}
-          style={styles.art}
-          imageStyle={{ borderRadius: radius.lg }}
-        />
-      ) : (
-        <View style={[styles.art, styles.artEmpty]}>
-          <Ionicons name="musical-notes" size={72} color={colors.textFaint} />
-        </View>
-      )}
-    </Animated.View>
-  );
-}
-
-/** Slow breathing halo behind the artwork. */
-function Halo({ active }: { active: boolean }) {
-  const pulse = useSharedValue(0);
-
-  useEffect(() => {
-    if (active) {
-      pulse.value = withRepeat(
-        withTiming(1, { duration: 2600, easing: Easing.inOut(Easing.quad) }),
-        -1,
-        true,
-      );
-    } else {
-      pulse.value = withTiming(0, { duration: 400 });
-    }
-  }, [active, pulse]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: interpolate(pulse.value, [0, 1], [0.25, 0.6]),
-    transform: [{ scale: interpolate(pulse.value, [0, 1], [0.92, 1.06]) }],
-  }));
-
-  return (
-    <Animated.View pointerEvents="none" style={[styles.halo, style]}>
-      <LinearGradient
-        colors={['rgba(30,215,96,0.45)', 'rgba(30,215,96,0)']}
-        style={StyleSheet.absoluteFill}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-      />
-    </Animated.View>
+    <Pressable onPress={onPress} style={styles.menuRow}>
+      <Ionicons name={icon} size={18} color={colors.textDim} />
+      <Text style={styles.menuLabel}>{label}</Text>
+      {value ? <Text style={styles.menuValue}>{value}</Text> : null}
+      <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
+    </Pressable>
   );
 }
 
@@ -100,163 +63,355 @@ export function NowPlayingModal({ visible, onClose }: { visible: boolean; onClos
     toggleShuffle,
     isLoading,
     error,
+    volume,
+    setVolume,
+    sleepTimer,
+    setSleepTimer,
   } = usePlayer();
-  const { isLiked, toggleLike } = useLibrary();
+  const { isLiked, toggleLike, library, addToPlaylist } = useLibrary();
+  const { settings, setSetting } = useSettings();
+  const { width, height } = useWindowDimensions();
   const [scrubbing, setScrubbing] = useState<number | null>(null);
+  const [lyricOffset, setLyricOffset] = useState(0);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [pane, setPane] = useState<Pane>('art');
+  const [offlineSaved, setOfflineSaved] = useState(false);
+  const [offlineBusy, setOfflineBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [lyricLines, setLyricLines] = useState<any[]>([]);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
 
-  // Animated progress bar width (driven by playback position).
-  const progress = useSharedValue(0);
+  // Pause -> artwork shrinks to 0.92; play -> full size (smooth).
+  const artScale = useSharedValue(1);
   useEffect(() => {
-    if (duration > 0) {
-      progress.value = withTiming(Math.min(position / duration, 1), { duration: 220 });
-    }
-  }, [position, duration, progress]);
-
-  const barStyle = useAnimatedStyle(() => ({
-    width: `${progress.value * 100}%`,
+    artScale.value = withTiming(isPlaying ? 1 : 0.92, { duration: 250, easing: Easing.out(Easing.cubic) });
+  }, [isPlaying, artScale]);
+  const artStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: artScale.value }],
   }));
+
+  useEffect(() => {
+    let cancelled = false;
+    void listOffline().then((index) => {
+      if (!cancelled) setOfflineSaved(Boolean(index[current?.id ?? '']));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [current?.id]);
+
+  useEffect(() => {
+    if (!current) return;
+    let cancelled = false;
+    fetchLyrics(current.title, current.artist, current.duration)
+      .then((res) => {
+        if (cancelled) return;
+        setLyricLines(res?.synced ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setLyricLines([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id]);
+
+  const runningLyric =
+    lyricLines.length > 0
+      ? lyricLines[Math.max(0, activeLineIndex(lyricLines, position + lyricOffset))]?.text ?? ''
+      : '';
 
   if (!current) return null;
 
   const liked = isLiked(current.id);
   const shownPosition = scrubbing ?? position;
+  const artSize = Math.min(width - 72, height * 0.42, 360);
+
+  const showInfo = () =>
+    Alert.alert(
+      'Track info',
+      `${current.title}\n${current.artist}\n\nPlays: ${formatCount(
+        current.playCount,
+      )}\nFavorites: ${formatCount(current.favoriteCount)}\n\nAudio: MP3 320 kbps · Audius`,
+    );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={styles.root}>
-        {current.artwork ? (
-          <ImageBackground
-            source={{ uri: current.artwork }}
+    <>
+      <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+        <View style={styles.root}>
+          {/* Artwork-driven backdrop: blurred, slightly scaled up to hide edges */}
+          {current.artwork ? (
+            <Image
+              source={{ uri: current.artwork }}
+              style={[StyleSheet.absoluteFill, styles.backdropImage]}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }]} />
+          )}
+          {current.artwork ? (
+            <BlurView
+              intensity={Platform.OS === 'android' ? 55 : 70}
+              tint="dark"
+              blurMethod="none"
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <LinearGradient
+            colors={['rgba(0,0,0,0.10)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.94)']}
+            locations={[0, 0.55, 1]}
             style={StyleSheet.absoluteFill}
-            blurRadius={50}
+            pointerEvents="none"
+          />
+
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
           >
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.74)' }]} />
-          </ImageBackground>
-        ) : (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }]} />
-        )}
+            {/* Handle + source */}
+            <View style={styles.handleWrap}>
+              <View style={styles.handle} />
+              <Text style={styles.sourceText}>Diputar dari VENSIC</Text>
+            </View>
 
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          <View style={styles.topBar}>
-            <Pressable onPress={onClose} hitSlop={12}>
-              <Ionicons name="chevron-down" size={28} color={colors.text} />
-            </Pressable>
-            <Text style={styles.topLabel} numberOfLines={1}>
-              {current.genre ?? 'Now playing'}
-            </Text>
-            <Pressable
-              hitSlop={12}
-              onPress={() =>
-                Alert.alert(
-                  'Track info',
-                  `${current.title}\n${current.artist}\n\nPlays: ${formatCount(
-                    current.playCount,
-                  )}\nFavorites: ${formatCount(current.favoriteCount)}\n\nAudio: MP3 320 kbps · Audius`,
-                )
-              }
-            >
-              <Ionicons name="information-circle-outline" size={24} color={colors.text} />
-            </Pressable>
-          </View>
+            {/* Top bar — Laya style */}
+            <View style={styles.topBar}>
+              <Glass style={styles.circleBtn} radius={radius.full} variant="clear">
+                <Pressable onPress={onClose} hitSlop={10} style={StyleSheet.absoluteFill}>
+                  <View style={styles.circleBtnInner}>
+                    <Ionicons name="chevron-back" size={22} color={colors.text} />
+                  </View>
+                </Pressable>
+              </Glass>
+              {current.artwork ? (
+                <Image source={{ uri: current.artwork }} style={styles.topArt} resizeMode="cover" />
+              ) : (
+                <View style={[styles.topArt, { backgroundColor: colors.surfaceHigh }]} />
+              )}
+              <View style={styles.topMeta}>
+                <Text style={styles.topTitle} numberOfLines={1}>
+                  {current.title}
+                </Text>
+                <Text style={styles.topArtist} numberOfLines={1}>
+                  {current.artist}
+                </Text>
+              </View>
+              <Glass style={styles.circleBtn} radius={radius.full} variant="clear">
+                <Pressable onPress={() => toggleLike(current)} hitSlop={10} style={StyleSheet.absoluteFill}>
+                  <View style={styles.circleBtnInner}>
+                    <Ionicons
+                      name={liked ? 'heart' : 'heart-outline'}
+                      size={18}
+                      color={liked ? colors.accent : colors.text}
+                    />
+                  </View>
+                </Pressable>
+              </Glass>
+              <Glass style={styles.circleBtn} radius={radius.full} variant="clear">
+                <Pressable hitSlop={10} onPress={() => setQueueOpen(true)} style={StyleSheet.absoluteFill}>
+                  <View style={styles.circleBtnInner}>
+                    <Ionicons name="ellipsis-horizontal" size={18} color={colors.text} />
+                  </View>
+                </Pressable>
+              </Glass>
+            </View>
 
-          {/* Pane switcher: artwork / lyrics */}
-          <View style={styles.paneTabs}>
-            <Pressable
-              onPress={() => setPane('art')}
-              style={[styles.paneTab, pane === 'art' && styles.paneTabActive]}
-            >
-              <Ionicons
-                name="disc-outline"
-                size={14}
-                color={pane === 'art' ? colors.bg : colors.textDim}
-              />
-              <Text style={[styles.paneTabText, pane === 'art' && styles.paneTabTextActive]}>
-                Artwork
-              </Text>
-            </Pressable>
+            {/* Pane switcher: artwork / lyrics */}
+            <Glass style={styles.paneTabs} radius={radius.full} variant="clear">
+              <Pressable
+                onPress={() => setPane('art')}
+                style={[styles.paneTab, pane === 'art' && styles.paneTabActive]}
+              >
+                <Text style={[styles.paneTabText, pane === 'art' && styles.paneTabTextActive]}>
+                  Artwork
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setPane('lyrics')}
+                style={[styles.paneTab, pane === 'lyrics' && styles.paneTabActive]}
+              >
+                <Text style={[styles.paneTabText, pane === 'lyrics' && styles.paneTabTextActive]}>
+                  Lyrics
+                </Text>
+              </Pressable>
+            </Glass>
+
+            <View style={[styles.stage, pane === 'art' && { height: artSize + spacing.lg }]}>
+              {pane === 'art' ? (
+                <Animated.View
+                  key={current.id}
+                  entering={FadeIn.duration(260)}
+                  style={[styles.artShadow, { width: artSize, height: artSize }, artStyle]}
+                >
+                  {current.artwork ? (
+                    <Image
+                      source={{ uri: current.artwork }}
+                      style={styles.art}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={[styles.art, { backgroundColor: colors.surfaceHigh }]} />
+                  )}
+                </Animated.View>
+              ) : (
+                <View style={[styles.lyricsWrap, { height: artSize + spacing.lg }]}>
+                  <LyricsView
+                    title={current.title}
+                    artist={current.artist}
+                    duration={current.duration}
+                    position={shownPosition}
+                    offset={lyricOffset}
+                    onSeekLine={seek}
+                  />
+                  <View style={styles.offsetRow}>
+                    <Pressable
+                      onPress={() => setLyricOffset((v) => Math.round((v - 0.5) * 10) / 10)}
+                      hitSlop={10}
+                      style={styles.offsetBtn}
+                    >
+                      <Ionicons name="remove" size={15} color={colors.text} />
+                    </Pressable>
+                    <Text style={styles.offsetText}>
+                      {lyricOffset > 0 ? '+' : ''}
+                      {lyricOffset.toFixed(1)}s
+                    </Text>
+                    <Pressable
+                      onPress={() => setLyricOffset((v) => Math.round((v + 0.5) * 10) / 10)}
+                      hitSlop={10}
+                      style={styles.offsetBtn}
+                    >
+                      <Ionicons name="add" size={15} color={colors.text} />
+                    </Pressable>
+                    {lyricOffset !== 0 ? (
+                      <Pressable onPress={() => setLyricOffset(0)} hitSlop={10}>
+                        <Text style={styles.offsetReset}>reset</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {/* Title + artist + like */}
+            <View style={styles.titleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {current.title}
+                </Text>
+                <Text style={styles.artist} numberOfLines={1}>
+                  {current.artist}
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  if (offlineBusy) return;
+                  setOfflineBusy(true);
+                  try {
+                    if (offlineSaved) {
+                      await removeOffline(current.id);
+                      setOfflineSaved(false);
+                    } else {
+                      await saveOffline(current);
+                      setOfflineSaved(true);
+                    }
+                  } catch {
+                    Alert.alert('Offline', 'Gagal mengunduh lagu.');
+                  } finally {
+                    setOfflineBusy(false);
+                  }
+                }}
+                hitSlop={12}
+                style={{ marginRight: spacing.sm }}
+              >
+                <Ionicons
+                  name={offlineSaved ? 'cloud-done' : 'cloud-download-outline'}
+                  size={24}
+                  color={offlineSaved ? colors.accent : colors.text}
+                />
+              </Pressable>
+              <Pressable onPress={() => toggleLike(current)} hitSlop={12}>
+                <Animated.View entering={FadeIn.duration(200)}>
+                  <Ionicons
+                    name={liked ? 'heart' : 'heart-outline'}
+                    size={26}
+                    color={liked ? colors.danger : colors.text}
+                  />
+                </Animated.View>
+              </Pressable>
+              <Pressable onPress={() => setMenuOpen(true)} hitSlop={12} style={{ marginLeft: spacing.sm }}>
+                <Ionicons name="ellipsis-horizontal" size={24} color={colors.text} />
+              </Pressable>
+            </View>
+
+            {/* Running lyric row */}
             <Pressable
               onPress={() => setPane('lyrics')}
-              style={[styles.paneTab, pane === 'lyrics' && styles.paneTabActive]}
+              style={styles.runningLyricRow}
             >
-              <Ionicons
-                name="text-outline"
-                size={14}
-                color={pane === 'lyrics' ? colors.bg : colors.textDim}
-              />
-              <Text style={[styles.paneTabText, pane === 'lyrics' && styles.paneTabTextActive]}>
-                Lyrics
+              <Ionicons name="musical-notes" size={14} color={colors.textDim} />
+              <Text style={styles.runningLyricText} numberOfLines={1}>
+                {runningLyric || 'Lirik'}
               </Text>
+              <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
             </Pressable>
-          </View>
 
-          <View style={styles.stage}>
-            {pane === 'art' ? (
-              <>
-                <Halo active={isPlaying} />
-                <SpinningArt uri={current.artwork} />
-              </>
-            ) : (
-              <View style={styles.lyricsWrap}>
-                <LyricsView
-                  title={current.title}
-                  artist={current.artist}
-                  duration={current.duration}
-                  position={shownPosition}
-                  onSeekLine={seek}
-                />
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+
+            {current.gated ? (
+              <View style={styles.gatedNote}>
+                <Ionicons name="information-circle-outline" size={13} color={colors.textDim} />
+                <Text style={styles.gatedText}>
+                  Preview only: the artist limits full streaming on Audius
+                </Text>
               </View>
-            )}
-          </View>
+            ) : null}
 
-          <View style={styles.titleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title} numberOfLines={2}>
-                {current.title}
-              </Text>
-              <Text style={styles.artist} numberOfLines={1}>
-                {current.artist}
-              </Text>
-            </View>
-            <Pressable onPress={() => toggleLike(current)} hitSlop={12}>
-              <Animated.View entering={FadeIn.duration(200)}>
-                <Ionicons
-                  name={liked ? 'heart' : 'heart-outline'}
-                  size={28}
-                  color={liked ? colors.accent : colors.text}
-                />
-              </Animated.View>
-            </Pressable>
-          </View>
-
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-
-          <Glass style={styles.controlsCard} radius={radius.lg} intensity={30}>
-            <Slider
-              style={styles.slider}
-              minimumValue={0}
-              maximumValue={Math.max(duration, 1)}
-              value={shownPosition}
-              onValueChange={setScrubbing}
-              onSlidingComplete={(v) => {
-                seek(v);
-                setScrubbing(null);
-              }}
-              minimumTrackTintColor={colors.accent}
-              maximumTrackTintColor="rgba(255,255,255,0.22)"
-              thumbTintColor={colors.text}
-            />
-            <View style={styles.timeRow}>
-              <Text style={styles.time}>{formatTime(shownPosition)}</Text>
-              <Text style={styles.time}>{formatTime(duration)}</Text>
+            {/* Scrub bar with plain times, Apple Music style */}
+            <View style={styles.scrubWrap}>
+              <ScrubBar
+                position={shownPosition}
+                duration={duration}
+                tint={colors.text}
+                onSeek={(v) => {
+                  seek(v);
+                  setScrubbing(null);
+                }}
+                onScrubStart={() => setScrubbing(position)}
+                onScrubEnd={() => setScrubbing(null)}
+              />
+              <View style={styles.timeRow}>
+                <Text style={styles.time}>{formatTime(shownPosition)}</Text>
+                <View style={styles.hiresBadge}>
+                  <Ionicons name="sparkles" size={11} color={colors.accent} />
+                  <Text style={styles.hiresText}>
+                    {QUALITY_LABELS[settings.audioQuality] === 'Lossless'
+                      ? 'Hi-Res Lossless'
+                      : QUALITY_LABELS[settings.audioQuality]}
+                  </Text>
+                </View>
+                <Text style={styles.time}>-{formatTime(Math.max(0, duration - shownPosition))}</Text>
+              </View>
             </View>
 
+            {/* Transport controls */}
             <View style={styles.controls}>
-              <Pressable onPress={toggleShuffle} hitSlop={12}>
-                <Ionicons name="shuffle" size={22} color={shuffle ? colors.accent : colors.textDim} />
+              <Pressable onPress={toggleShuffle} hitSlop={14} style={styles.sideBtn}>
+                <Ionicons
+                  name="shuffle"
+                  size={20}
+                  color={shuffle ? colors.text : colors.textFaint}
+                />
               </Pressable>
-              <Pressable onPress={prev} hitSlop={12}>
-                <Ionicons name="play-skip-back" size={32} color={colors.text} />
+              <Pressable
+                onPress={prev}
+                onLongPress={() => seek(Math.max(0, position - 10))}
+                hitSlop={14}
+              >
+                <Ionicons name="play-skip-back" size={34} color={colors.text} />
               </Pressable>
               <Pressable onPress={toggle} style={styles.playBtn} disabled={isLoading}>
                 {isLoading ? (
@@ -264,137 +419,356 @@ export function NowPlayingModal({ visible, onClose }: { visible: boolean; onClos
                 ) : (
                   <Ionicons
                     name={isPlaying ? 'pause' : 'play'}
-                    size={32}
+                    size={34}
                     color={colors.bg}
-                    style={isPlaying ? undefined : { marginLeft: 3 }}
+                    style={isPlaying ? undefined : { marginLeft: 4 }}
                   />
                 )}
               </Pressable>
-              <Pressable onPress={next} hitSlop={12}>
-                <Ionicons name="play-skip-forward" size={32} color={colors.text} />
+              <Pressable
+                onPress={next}
+                onLongPress={() => seek(Math.min(duration, position + 10))}
+                hitSlop={14}
+              >
+                <Ionicons name="play-skip-forward" size={34} color={colors.text} />
               </Pressable>
-              <Pressable onPress={cycleRepeat} hitSlop={12}>
+              <Pressable onPress={cycleRepeat} hitSlop={14} style={styles.sideBtn}>
                 <Ionicons
-                  name={repeat === 'one' ? 'repeat-outline' : 'repeat'}
-                  size={22}
-                  color={repeat === 'off' ? colors.textDim : colors.accent}
+                  name="repeat"
+                  size={20}
+                  color={repeat === 'off' ? colors.textFaint : colors.text}
                 />
                 {repeat === 'one' ? <Text style={styles.oneBadge}>1</Text> : null}
               </Pressable>
             </View>
 
-            {/* Animated linear progress under controls */}
-            <View style={styles.progressTrackBottom}>
-              <Animated.View style={[styles.progressFillBottom, barStyle]} />
+            {/* Volume slider */}
+            <View style={styles.volumeRow}>
+              <Ionicons name="volume-low" size={16} color={colors.textDim} />
+              <Slider
+                style={{ flex: 1 }}
+                minimumValue={0}
+                maximumValue={1}
+                value={volume}
+                onValueChange={setVolume}
+                minimumTrackTintColor={colors.text}
+                maximumTrackTintColor="rgba(255,255,255,0.18)"
+                thumbTintColor={colors.text}
+              />
+              <Ionicons name="volume-high" size={20} color={colors.textDim} />
             </View>
-          </Glass>
 
-          <Glass style={styles.infoCard} radius={radius.md} intensity={24}>
-            <Text style={styles.infoLabel}>Source</Text>
-            <Text style={styles.infoText}>
-              Streamed from Audius · MP3 320 kbps · no ads. Lyrics from LRCLIB.
-            </Text>
-            <Text style={styles.infoStats}>
-              {formatCount(current.playCount)} plays · {formatCount(current.favoriteCount)} likes
-            </Text>
-          </Glass>
-        </ScrollView>
-      </View>
-    </Modal>
+            {/* Bottom row */}
+            <View style={styles.bottomRow}>
+              <Pressable onPress={() => setPane('lyrics')} hitSlop={10} style={styles.bottomIcon}>
+                <Ionicons name="text-outline" size={20} color={colors.textDim} />
+              </Pressable>
+              <Glass style={styles.capsule} radius={radius.full} variant="clear">
+                <Pressable onPress={() => setMenuOpen(true)} hitSlop={10} style={styles.capsuleBtn}>
+                  <Ionicons name="headset" size={18} color={colors.text} />
+                </Pressable>
+                <Pressable onPress={() => Alert.alert('Dengar bersama', 'Segera hadir.')} hitSlop={10} style={styles.capsuleBtn}>
+                  <Ionicons name="people" size={18} color={colors.text} />
+                </Pressable>
+              </Glass>
+              <Pressable onPress={() => setQueueOpen(true)} hitSlop={10} style={styles.bottomIcon}>
+                <Ionicons name="list" size={20} color={colors.textDim} />
+              </Pressable>
+            </View>
+            <Text style={styles.deviceText}>Ponsel ini</Text>
+
+            {/* Subtle footer: stats + track info */}
+            <Pressable onPress={showInfo} hitSlop={8} style={styles.footer}>
+              <Ionicons name="play-circle-outline" size={13} color={colors.textFaint} />
+              <Text style={styles.footerText}>{formatCount(current.playCount)} plays</Text>
+              <Ionicons name="heart-outline" size={13} color={colors.textFaint} />
+              <Text style={styles.footerText}>{formatCount(current.favoriteCount)} likes</Text>
+              <Ionicons name="ellipsis-horizontal-circle-outline" size={13} color={colors.textFaint} />
+              <Text style={styles.footerText}>Info</Text>
+            </Pressable>
+
+            {settings.showStats ? (
+              <Text style={styles.statsText}>
+                {current.id.startsWith('yt:')
+                  ? `YouTube Music · ${QUALITY_LABELS[settings.audioQuality]} · AAC ${
+                      settings.audioQuality === 'low' ? '~48' : '~128'
+                    } kbps`
+                  : `Audius / Internet Archive · ${QUALITY_LABELS[settings.audioQuality]} · stream sumber`}
+              </Text>
+            ) : null}
+          </ScrollView>
+        </View>
+      </Modal>
+      {/* Menu sheet */}
+      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)}>
+          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+            <Glass style={styles.menuGlass} radius={28} variant="clear">
+              <View style={styles.menuHandle} />
+              <Text style={styles.menuTitle}>Opsi pemutar</Text>
+              <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+                <MenuRow icon="add" label="Tambah ke playlist" onPress={() => { setMenuOpen(false); setPlaylistOpen(true); }} />
+                <MenuRow icon="cloud-download-outline" label="Unduh untuk offline" onPress={async () => {
+                  setMenuOpen(false);
+                  if (offlineBusy) return;
+                  setOfflineBusy(true);
+                  try {
+                    if (offlineSaved) { await removeOffline(current.id); setOfflineSaved(false); }
+                    else { await saveOffline(current); setOfflineSaved(true); }
+                  } catch { Alert.alert('Offline', 'Gagal mengunduh lagu.'); }
+                  finally { setOfflineBusy(false); }
+                }} />
+                <MenuRow icon="share-outline" label="Bagikan" onPress={() => { setMenuOpen(false); Share.share({ message: `${current.title} - ${current.artist}` }).catch(() => {}); }} />
+                <MenuRow icon="albums-outline" label="Lihat album" onPress={() => { setMenuOpen(false); Alert.alert('Album', current.title); }} />
+                <MenuRow icon="person-outline" label="Lihat artis" onPress={() => { setMenuOpen(false); Alert.alert('Artis', current.artist); }} />
+                <MenuRow icon="speedometer-outline" label="Kecepatan putar" value={`${settings.playbackSpeed}x`} onPress={() => { setMenuOpen(false); setSpeedOpen(true); }} />
+                <MenuRow icon="moon-outline" label="Sleep timer" value={sleepTimer === 'off' ? 'Nonaktif' : sleepTimer === 'end' ? 'Akhir lagu' : `${sleepTimer} menit`} onPress={() => { setMenuOpen(false); setSleepOpen(true); }} />
+                <MenuRow icon="bar-chart-outline" label="Equalizer" value={settings.equalizerEnabled ? 'Aktif' : 'Nonaktif'} onPress={() => { setSetting('equalizerEnabled', !settings.equalizerEnabled); }} />
+                <MenuRow icon="mic-outline" label="Karaoke (hilangkan vokal)" value="Toggle" onPress={() => Alert.alert('Karaoke', 'Efek karaoke (center-channel reduction) akan ditambahkan pada tahap berikutnya.') } />
+                <MenuRow icon="water-outline" label="Reverb" value="Room" onPress={() => Alert.alert('Reverb', 'Pilihan Room/Hall/Plate/Cathedral akan ditambahkan pada tahap berikutnya.') } />
+                <MenuRow icon="information-circle-outline" label="Statistik audio" value="Info" onPress={() => Alert.alert('Statistik audio', `Codec: MP3/AAC\nBit depth: 16-bit\nSample rate: 44.1 kHz\nKualitas: ${QUALITY_LABELS[settings.audioQuality]}`) } />
+                <MenuRow icon="wifi-outline" label="Kualitas audio per jaringan" value="Wi-Fi / Data" onPress={() => Alert.alert('Kualitas audio', 'Atur di Pengaturan > Pemutaran.') } />
+              </ScrollView>
+            </Glass>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Speed picker */}
+      <Modal visible={speedOpen} transparent animationType="fade" onRequestClose={() => setSpeedOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setSpeedOpen(false)}>
+          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+            <Glass style={styles.menuGlass} radius={28} variant="clear">
+              <Text style={styles.menuTitle}>Kecepatan putar</Text>
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => (
+                <Pressable key={v} style={styles.menuRow} onPress={() => { setSetting('playbackSpeed', v); setSpeedOpen(false); }}>
+                  <Text style={styles.menuLabel}>{v}x</Text>
+                  {settings.playbackSpeed === v ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : null}
+                </Pressable>
+              ))}
+            </Glass>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Sleep timer picker */}
+      <Modal visible={sleepOpen} transparent animationType="fade" onRequestClose={() => setSleepOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setSleepOpen(false)}>
+          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+            <Glass style={styles.menuGlass} radius={28} variant="clear">
+              <Text style={styles.menuTitle}>Sleep timer</Text>
+              {[
+                { key: 'off', label: 'Nonaktif' },
+                { key: '15', label: '15 menit' },
+                { key: '30', label: '30 menit' },
+                { key: '45', label: '45 menit' },
+                { key: '60', label: '60 menit' },
+                { key: 'end', label: 'Akhir lagu ini' },
+              ].map((o) => (
+                <Pressable key={o.key} style={styles.menuRow} onPress={() => { setSleepTimer(o.key as any); setSleepOpen(false); }}>
+                  <Text style={styles.menuLabel}>{o.label}</Text>
+                  {sleepTimer === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : null}
+                </Pressable>
+              ))}
+            </Glass>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Playlist picker */}
+      <Modal visible={playlistOpen} transparent animationType="fade" onRequestClose={() => setPlaylistOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setPlaylistOpen(false)}>
+          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+            <Glass style={styles.menuGlass} radius={28} variant="clear">
+              <Text style={styles.menuTitle}>Tambah ke playlist</Text>
+              {library.playlists.length === 0 ? (
+                <Text style={styles.menuLabel}>Belum ada playlist.</Text>
+              ) : (
+                library.playlists.map((p) => (
+                  <Pressable key={p.id} style={styles.menuRow} onPress={() => { addToPlaylist(p.id, current); setPlaylistOpen(false); Alert.alert('Playlist', `Ditambahkan ke ${p.name}`); }}>
+                    <Text style={styles.menuLabel}>{p.name}</Text>
+                  </Pressable>
+                ))
+              )}
+            </Glass>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <QueueSheet visible={queueOpen} onClose={() => setQueueOpen(false)} />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  scroll: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl },
+  backdropImage: { transform: [{ scale: 1.25 }] },
+  scroll: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xxl + spacing.xl,
+    paddingBottom: spacing.xxl,
+  },
 
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing.xxl + spacing.lg,
-    paddingBottom: spacing.md,
-    gap: spacing.md,
+    gap: spacing.sm,
+    marginBottom: spacing.md,
   },
-  topLabel: {
+  circleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  circleBtnInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topArt: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceHigh,
+  },
+  topMeta: { flex: 1, paddingHorizontal: spacing.xs },
+  topTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  topArtist: {
+    color: colors.textDim,
+    fontSize: 12,
+    marginTop: 1,
+  },
+  hiresBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  hiresText: {
     color: colors.textDim,
     fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    flex: 1,
-    textAlign: 'center',
   },
 
   paneTabs: {
     flexDirection: 'row',
     alignSelf: 'center',
-    gap: spacing.xs,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    gap: 2,
     borderRadius: radius.full,
     padding: 3,
-    marginBottom: spacing.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.10)',
+    marginBottom: spacing.md,
+    overflow: 'hidden',
   },
   paneTab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
     paddingHorizontal: spacing.lg,
     paddingVertical: 6,
     borderRadius: radius.full,
   },
-  paneTabActive: { backgroundColor: colors.text },
-  paneTabText: { color: colors.textDim, fontSize: 12, fontWeight: '700' },
-  paneTabTextActive: { color: colors.bg },
+  paneTabActive: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  paneTabText: { color: colors.textDim, fontSize: 11.5, fontWeight: '700' },
+  paneTabTextActive: { color: colors.text },
 
-  stage: { height: 300, alignItems: 'center', justifyContent: 'center' },
-  halo: {
-    position: 'absolute',
-    width: ART * 1.25,
-    height: ART * 1.25,
-    borderRadius: ART,
-    overflow: 'hidden',
-  },
+  stage: { width: '100%', alignItems: 'center', justifyContent: 'center' },
   artShadow: {
-    borderRadius: radius.lg,
-    shadowColor: '#000',
-    shadowOpacity: 0.55,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 18,
-  },
-  art: {
-    width: ART,
-    height: ART,
-    borderRadius: radius.lg,
+    borderRadius: 22,
     backgroundColor: colors.surfaceHigh,
-    overflow: 'hidden',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.55,
+        shadowRadius: 26,
+        shadowOffset: { width: 0, height: 14 },
+      },
+      android: { elevation: 18 },
+    }),
   },
-  artEmpty: { alignItems: 'center', justifyContent: 'center' },
-  lyricsWrap: { width: '100%', height: 300 },
+  art: { width: '100%', height: '100%', borderRadius: 22 },
 
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, marginTop: spacing.lg },
-  title: { color: colors.text, fontSize: 21, fontWeight: '800', letterSpacing: -0.4 },
-  artist: { color: colors.textDim, fontSize: 13.5, marginTop: 3 },
+  lyricsWrap: { width: '100%' },
+  offsetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    marginTop: spacing.sm,
+  },
+  offsetBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  offsetText: {
+    color: colors.textDim,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    minWidth: 42,
+    textAlign: 'center',
+  },
+  offsetReset: { color: colors.text, fontSize: 10.5, fontWeight: '700' },
+
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.lg,
+    marginTop: spacing.lg,
+  },
+  title: { color: colors.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  artist: { color: colors.textDim, fontSize: 17, fontWeight: '500', marginTop: 2 },
   error: { color: colors.danger, fontSize: 12, marginTop: spacing.sm },
 
-  controlsCard: { marginTop: spacing.lg, paddingHorizontal: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.sm },
-  slider: { width: '100%', height: 32 },
-  timeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: spacing.xs },
-  time: { color: colors.textFaint, fontSize: 10.5, fontVariant: ['tabular-nums'] },
+  gatedNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  gatedText: { color: colors.textDim, fontSize: 11.5, flexShrink: 1 },
+
+  scrubWrap: { marginTop: spacing.lg },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    marginTop: -2,
+  },
+  time: {
+    color: colors.textDim,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '500',
+  },
+
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xs,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
+    marginTop: spacing.lg,
   },
+  sideBtn: { width: 34, alignItems: 'center', justifyContent: 'center' },
   playBtn: {
-    width: 62,
-    height: 62,
+    width: 72,
+    height: 72,
     borderRadius: radius.full,
     backgroundColor: colors.text,
     alignItems: 'center',
@@ -403,29 +777,101 @@ const styles = StyleSheet.create({
   playBtnLoading: { color: colors.bg, fontSize: 20, fontWeight: '800' },
   oneBadge: {
     position: 'absolute',
-    bottom: -6,
+    bottom: -8,
     alignSelf: 'center',
-    color: colors.accent,
+    color: colors.text,
     fontSize: 9,
     fontWeight: '800',
   },
-  progressTrackBottom: {
-    height: 2,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderRadius: 1,
-    overflow: 'hidden',
-    marginHorizontal: spacing.xs,
-  },
-  progressFillBottom: { height: 2, backgroundColor: colors.accent, borderRadius: 1 },
 
-  infoCard: { marginTop: spacing.lg, padding: spacing.lg, gap: spacing.xs },
-  infoLabel: {
-    color: colors.accent,
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: spacing.xl,
   },
-  infoText: { color: colors.text, fontSize: 12.5, lineHeight: 18 },
-  infoStats: { color: colors.textFaint, fontSize: 10.5, marginTop: spacing.xs },
+  footerText: { color: colors.textFaint, fontSize: 11, marginRight: spacing.xs },
+  statsText: {
+    color: colors.textFaint,
+    fontSize: 10,
+    textAlign: 'center',
+    marginTop: spacing.sm,
+    letterSpacing: 0.2,
+  },
+  handleWrap: { alignItems: 'center', marginBottom: spacing.sm },
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.30)',
+    marginBottom: spacing.xs,
+  },
+  sourceText: { color: colors.textDim, fontSize: 11, fontWeight: '600' },
+  runningLyricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    marginTop: spacing.sm,
+  },
+  runningLyricText: { color: colors.text, fontSize: 13, flex: 1 },
+  volumeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.sm,
+  },
+  bottomIcon: { padding: 6 },
+  capsule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  capsuleBtn: { padding: 4 },
+  deviceText: {
+    color: colors.textFaint,
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: spacing.sm,
+  },
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'flex-end',
+  },
+  menuSheet: { padding: spacing.sm },
+  menuGlass: { padding: spacing.lg, paddingBottom: spacing.xl },
+  menuHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    alignSelf: 'center',
+    marginBottom: spacing.lg,
+  },
+  menuTitle: { color: colors.text, fontSize: 16, fontWeight: '800', marginBottom: spacing.md },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+  },
+  menuLabel: { color: colors.text, fontSize: 14, flex: 1 },
+  menuValue: { color: colors.textDim, fontSize: 12 },
 });

@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
   createContext,
@@ -8,10 +9,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { Platform } from 'react-native';
+import { useAudioPlaylist, useAudioPlaylistStatus } from 'expo-audio';
 import type { Track } from './api/audius';
+import { configureAudioSession } from './audioSession';
+import { useSettings } from './settings';
 
 export type RepeatMode = 'off' | 'all' | 'one';
+
+export type SleepTimerOption = 'off' | '5' | '10' | '15' | '30' | '60' | 'end';
 
 type PlayerContextValue = {
   current: Track | null;
@@ -23,14 +29,23 @@ type PlayerContextValue = {
   shuffle: boolean;
   isLoading: boolean;
   error: string | null;
+  playbackSpeed: number;
+  volume: number;
+  setVolume: (value: number) => void;
+  sleepTimer: SleepTimerOption;
+  setSleepTimer: (value: SleepTimerOption) => void;
   play: (track: Track, queue?: Track[]) => void;
   toggle: () => void;
+  pause: () => void;
   next: () => void;
   prev: () => void;
   seek: (seconds: number) => void;
   cycleRepeat: () => void;
   toggleShuffle: () => void;
   addToQueue: (track: Track) => void;
+  addToQueueNext: (track: Track) => void;
+  moveInQueue: (from: number, to: number) => void;
+  removeFromQueue: (index: number) => void;
 };
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -44,9 +59,24 @@ function shuffled(list: Track[], keepFirst?: Track): Track[] {
   return keepFirst ? [keepFirst, ...rest] : rest;
 }
 
+async function resolveUri(track: Track): Promise<string> {
+  let uri = track.streamUrl;
+  try {
+    const { listOffline } = await import('./offline');
+    const offline = await listOffline();
+    const local = offline[track.id];
+    if (local?.uri) uri = local.uri;
+  } catch {
+    /* fall back to streaming */
+  }
+  return uri;
+}
+
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
-  const player = useAudioPlayer();
-  const status = useAudioPlayerStatus(player);
+  const playlist = useAudioPlaylist({ sources: [], updateInterval: 500, loop: 'none' });
+  const status = useAudioPlaylistStatus(playlist);
+  const { settings } = useSettings();
+  const crossfadeSeconds = settings.crossfadeSeconds ?? 0;
 
   const [current, setCurrent] = useState<Track | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
@@ -54,46 +84,213 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [shuffle, setShuffle] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerOption>('off');
+  const [volume, setVolumeState] = useState<number>(1);
+  const [playerReady, setPlayerReady] = useState(false);
 
-  const currentIdRef = useRef<string | null>(null);
+  const queueRef = useRef<Track[]>([]);
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
 
   useEffect(() => {
-    setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: 'doNotMix',
-    }).catch(() => {
-      /* older/newer platform mismatch - playback still works in foreground */
-    });
+    void configureAudioSession();
   }, []);
 
-  const indexOfCurrent = useMemo(
-    () => (current ? queue.findIndex((t) => t.id === current.id) : -1),
-    [queue, current],
-  );
+  // Playback speed.
+  useEffect(() => {
+    playlist.playbackRate = settings.playbackSpeed;
+  }, [playlist, settings.playbackSpeed]);
 
-  const load = useCallback(
-    async (track: Track, autoplay: boolean) => {
+  // Repeat mode -> playlist loop.
+  useEffect(() => {
+    playlist.loop = repeat === 'one' ? 'single' : repeat === 'all' ? 'all' : 'none';
+  }, [playlist, repeat]);
+
+  // Sleep timer.
+  useEffect(() => {
+    if (sleepTimer === 'off' || sleepTimer === 'end') return;
+    const ms = Number(sleepTimer) * 60_000;
+    const timer = setTimeout(() => {
+      playlist.pause();
+      setSleepTimer('off');
+    }, ms);
+    return () => clearTimeout(timer);
+  }, [sleepTimer, playlist]);
+
+  // Volume.
+  useEffect(() => {
+    try {
+      playlist.volume = volume;
+    } catch {
+      /* ignore */
+    }
+  }, [playlist, volume]);
+
+  // Persist/restore player state.
+  const PLAYER_KEY = 'vensic.player.v1';
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(PLAYER_KEY);
+        if (raw && alive) {
+          const saved = JSON.parse(raw);
+          if (Array.isArray(saved.queue)) setQueue(saved.queue);
+          if (saved.current) setCurrent(saved.current);
+          if (saved.repeat) setRepeat(saved.repeat);
+          if (typeof saved.shuffle === 'boolean') setShuffle(saved.shuffle);
+          if (typeof saved.volume === 'number') setVolumeState(saved.volume);
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        if (alive) setPlayerReady(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playerReady) return;
+    const payload = { current, queue, repeat, shuffle, volume };
+    AsyncStorage.setItem(PLAYER_KEY, JSON.stringify(payload)).catch(() => {});
+  }, [playerReady, current, queue, repeat, shuffle, volume]);
+
+  // Simple fade.
+  useEffect(() => {
+    if (crossfadeSeconds <= 0) {
+      playlist.volume = 1;
+      return;
+    }
+    const position = status.currentTime ?? 0;
+    const duration = status.duration ?? current?.duration ?? 0;
+    if (!current || !status.playing || duration <= 0) return;
+    const remaining = duration - position;
+    if (remaining <= crossfadeSeconds) {
+      playlist.volume = Math.max(0, remaining / crossfadeSeconds);
+    } else if (position < crossfadeSeconds) {
+      playlist.volume = Math.min(1, position / crossfadeSeconds);
+    } else {
+      playlist.volume = 1;
+    }
+  }, [current, status.currentTime, status.duration, status.playing, crossfadeSeconds, playlist]);
+
+  // Keep current in sync with playlist index.
+  useEffect(() => {
+    const idx = status.currentIndex ?? 0;
+    const q = queueRef.current;
+    if (q.length > 0 && idx >= 0 && idx < q.length) {
+      const t = q[idx];
+      setCurrent((prev) => (prev?.id === t.id ? prev : t));
+    }
+  }, [status.currentIndex, queue]);
+
+  // Lock screen metadata for current track.
+  useEffect(() => {
+    if (!current) return;
+    try {
+      playlist.updateLockScreenMetadata({
+        title: current.title,
+        artist: current.artist,
+        albumTitle: 'VENSIC',
+        artworkUrl: current.artwork ?? undefined,
+      });
+    } catch {
+      /* ignore */
+    }
+  }, [current, playlist]);
+
+  const activateLockScreen = useCallback(() => {
+    try {
+      playlist.setActiveForLockScreen(true);
+    } catch {
+      /* ignore */
+    }
+  }, [playlist]);
+
+  useEffect(() => {
+    activateLockScreen();
+  }, [activateLockScreen]);
+
+  const setVolume = useCallback((v: number) => {
+    setVolumeState(Math.min(Math.max(v, 0), 1));
+  }, []);
+
+  // Media Session API (web) for lock-screen / media keys.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const ms = (navigator as any)?.mediaSession;
+    if (!ms || !current) return;
+    try {
+      ms.metadata = new (window as any).MediaMetadata({
+        title: current.title,
+        artist: current.artist,
+        album: 'VENSIC',
+        artwork: current.artwork ? [{ src: current.artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
+      });
+    } catch {
+      /* ignore */
+    }
+    try {
+      ms.playbackState = status.playing ? 'playing' : 'paused';
+    } catch {
+      /* ignore */
+    }
+    const handlers: [string, () => void][] = [
+      ['play', () => playlist.play()],
+      ['pause', () => playlist.pause()],
+      ['previoustrack', () => prev()],
+      ['nexttrack', () => next()],
+    ];
+    handlers.forEach(([action, fn]) => {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {
+        /* ignore */
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, status.playing]);
+
+  const syncPlaylist = useCallback(
+    async (tracks: Track[], startIndex: number, autoplay: boolean) => {
       setError(null);
       setIsLoading(true);
-      currentIdRef.current = track.id;
-      setCurrent(track);
       try {
-        player.replace({ uri: track.streamUrl });
-        player.setActiveForLockScreen(true, {
-          title: track.title,
-          artist: track.artist,
-          albumTitle: 'VENSIC',
-          artworkUrl: track.artwork ?? undefined,
-        });
-        if (autoplay) player.play();
+        // Resolve URIs (offline + quality).
+        const resolved = await Promise.all(
+          tracks.map(async (t) => {
+            let uri = await resolveUri(t);
+            const viaBackend =
+              t.id.startsWith('yt:') ||
+              t.id.startsWith('js:') ||
+              (t.id.startsWith('addon:') && uri.includes('/api/addon/stream'));
+            if (!uri.includes('offline/') && viaBackend) {
+              const sep = uri.includes('?') ? '&' : '?';
+              uri = `${uri}${sep}q=${settings.audioQuality}`;
+            }
+            return { track: t, uri };
+          }),
+        );
+
+        playlist.clear();
+        for (const r of resolved) {
+          playlist.add({ uri: r.uri, name: r.track.title });
+        }
+        if (startIndex >= 0 && startIndex < resolved.length) {
+          playlist.skipTo(startIndex);
+        }
+        if (autoplay) playlist.play();
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Playback failed');
       } finally {
         setIsLoading(false);
       }
     },
-    [player],
+    [playlist, settings.audioQuality],
   );
 
   const play = useCallback(
@@ -101,64 +298,66 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (nextQueue && nextQueue.length > 0) {
         const base = shuffle ? shuffled(nextQueue, track) : nextQueue;
         setQueue(base);
+        const idx = base.findIndex((t) => t.id === track.id);
+        void syncPlaylist(base, idx >= 0 ? idx : 0, true);
+      } else {
+        const q = queueRef.current.length ? queueRef.current : [track];
+        if (!queueRef.current.length) setQueue(q);
+        const idx = q.findIndex((t) => t.id === track.id);
+        void syncPlaylist(q, idx >= 0 ? idx : 0, true);
       }
-      void load(track, true);
     },
-    [load, shuffle],
+    [shuffle, syncPlaylist],
   );
 
   const toggle = useCallback(() => {
     if (!current) return;
-    if (status.playing) {
-      player.pause();
-    } else {
-      player.play();
-    }
-  }, [current, player, status.playing]);
+    if (status.playing) playlist.pause();
+    else playlist.play();
+  }, [current, playlist, status.playing]);
 
-  const goToIndex = useCallback(
-    (index: number) => {
-      const track = queue[index];
-      if (track) void load(track, true);
-    },
-    [queue, load],
-  );
+  const pause = useCallback(() => {
+    if (status.playing) playlist.pause();
+  }, [playlist, status.playing]);
 
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const next = useCallback(() => {
     if (queue.length === 0) return;
     if (repeat === 'one' && current) {
-      void load(current, true);
+      playlist.seekTo(0);
+      playlist.play();
       return;
     }
-    const isLast = indexOfCurrent === queue.length - 1;
+    const isLast = (status.currentIndex ?? 0) === queue.length - 1;
     if (isLast) {
-      if (repeat === 'all') goToIndex(0);
-      else player.pause();
+      if (repeat === 'all') playlist.skipTo(0);
+      else playlist.pause();
       return;
     }
-    goToIndex(indexOfCurrent + 1);
-  }, [queue, repeat, current, indexOfCurrent, goToIndex, load, player]);
+    playlist.next();
+  }, [queue, repeat, current, status.currentIndex, playlist]);
 
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const prev = useCallback(() => {
     if (queue.length === 0) return;
     if (status.currentTime > 3) {
-      player.seekTo(0);
+      playlist.seekTo(0);
       return;
     }
-    const isFirst = indexOfCurrent <= 0;
+    const isFirst = (status.currentIndex ?? 0) <= 0;
     if (isFirst) {
-      if (repeat === 'all') goToIndex(queue.length - 1);
-      else player.seekTo(0);
+      if (repeat === 'all') playlist.skipTo(queue.length - 1);
+      else playlist.seekTo(0);
       return;
     }
-    goToIndex(indexOfCurrent - 1);
-  }, [queue, status.currentTime, indexOfCurrent, repeat, goToIndex, player]);
+    playlist.previous();
+  }, [queue, status.currentTime, status.currentIndex, repeat, playlist]);
 
   const seek = useCallback(
     (seconds: number) => {
-      player.seekTo(seconds);
+      playlist.seekTo(seconds);
     },
-    [player],
+    [playlist],
   );
 
   const cycleRepeat = useCallback(() => {
@@ -168,41 +367,159 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const toggleShuffle = useCallback(() => {
     setShuffle((s) => {
       const nextVal = !s;
-      setQueue((q) => (q.length ? shuffled(q, current ?? undefined) : q));
+      setQueue((q) => {
+        const base = nextVal ? shuffled(q, current ?? undefined) : q;
+        const idx = current ? base.findIndex((t) => t.id === current.id) : 0;
+        void syncPlaylist(base, idx >= 0 ? idx : 0, status.playing);
+        return base;
+      });
       return nextVal;
     });
-  }, [current]);
+  }, [current, syncPlaylist, status.playing]);
 
-  const addToQueue = useCallback((track: Track) => {
-    setQueue((q) => (q.some((t) => t.id === track.id) ? q : [...q, track]));
-  }, []);
+  const addToQueue = useCallback(
+    async (track: Track) => {
+      setQueue((q) => {
+        if (q.some((t) => t.id === track.id)) return q;
+        const next = [...q, track];
+        void (async () => {
+          const uri = await resolveUri(track);
+          let finalUri = uri;
+          const viaBackend =
+            track.id.startsWith('yt:') ||
+            track.id.startsWith('js:') ||
+            (track.id.startsWith('addon:') && uri.includes('/api/addon/stream'));
+          if (!uri.includes('offline/') && viaBackend) {
+            const sep = uri.includes('?') ? '&' : '?';
+            finalUri = `${uri}${sep}q=${settings.audioQuality}`;
+          }
+          playlist.add({ uri: finalUri, name: track.title });
+        })();
+        return next;
+      });
+    },
+    [playlist, settings.audioQuality],
+  );
 
-  // Auto-advance when a track ends.
+  const addToQueueNext = useCallback(
+    (track: Track) => {
+      setQueue((q) => {
+        const currentIdx = current ? q.findIndex((t) => t.id === current.id) : -1;
+        const insertAt = currentIdx >= 0 ? currentIdx + 1 : 0;
+        const filtered = q.filter((t) => t.id !== track.id);
+        const newIdx = currentIdx >= 0 ? Math.min(insertAt, filtered.length) : 0;
+        const newQ = [...filtered];
+        newQ.splice(newIdx, 0, track);
+        const ci = current ? newQ.findIndex((t) => t.id === current.id) : 0;
+        void syncPlaylist(newQ, ci >= 0 ? ci : 0, status.playing);
+        return newQ;
+      });
+    },
+    [current, status.playing, syncPlaylist],
+  );
+
+  const moveInQueue = useCallback(
+    (from: number, to: number) => {
+      setQueue((q) => {
+        if (from < 0 || to < 0 || from >= q.length || to >= q.length) return q;
+        const next = [...q];
+        const [item] = next.splice(from, 1);
+        next.splice(to, 0, item);
+        const idx = current ? next.findIndex((t) => t.id === current.id) : 0;
+        void syncPlaylist(next, idx >= 0 ? idx : 0, status.playing);
+        return next;
+      });
+    },
+    [current, syncPlaylist, status.playing],
+  );
+
+  const removeFromQueue = useCallback(
+    (index: number) => {
+      setQueue((q) => {
+        if (index < 0 || index >= q.length) return q;
+        const next = q.filter((_, i) => i !== index);
+        const idx = current ? next.findIndex((t) => t.id === current.id) : 0;
+        void syncPlaylist(next, idx >= 0 ? idx : 0, status.playing);
+        return next;
+      });
+    },
+    [current, syncPlaylist, status.playing],
+  );
+
+  // Auto-advance handling for repeat/sleep.
   useEffect(() => {
     if (!status.didJustFinish) return;
-    next();
+    if (sleepTimer === 'end') {
+      playlist.pause();
+      const timer = setTimeout(() => setSleepTimer('off'), 0);
+      return () => clearTimeout(timer);
+    }
+    // playlist auto-advances; handle repeat-all wrap and repeat-one already in next().
+    // For repeat off at end, pause.
+    const idx = status.currentIndex ?? 0;
+    if (repeat === 'off' && idx === queue.length - 1) {
+      playlist.pause();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status.didJustFinish]);
+  }, [status.didJustFinish, sleepTimer, repeat, queue.length, playlist]);
 
-  const value: PlayerContextValue = {
-    current,
-    queue,
-    isPlaying: status.playing,
-    position: status.currentTime ?? 0,
-    duration: status.duration ?? current?.duration ?? 0,
-    repeat,
-    shuffle,
-    isLoading,
-    error,
-    play,
-    toggle,
-    next,
-    prev,
-    seek,
-    cycleRepeat,
-    toggleShuffle,
-    addToQueue,
-  };
+  const value = useMemo<PlayerContextValue>(
+    () => ({
+      current,
+      queue,
+      isPlaying: status.playing ?? false,
+      position: status.currentTime ?? 0,
+      duration: status.duration ?? current?.duration ?? 0,
+      repeat,
+      shuffle,
+      isLoading,
+      error,
+      playbackSpeed: settings.playbackSpeed,
+      volume,
+      setVolume,
+      sleepTimer,
+      setSleepTimer,
+      play,
+      toggle,
+      pause,
+      next,
+      prev,
+      seek,
+      cycleRepeat,
+      toggleShuffle,
+      addToQueue,
+      addToQueueNext,
+      moveInQueue,
+      removeFromQueue,
+    }),
+    [
+      current,
+      queue,
+      status.playing,
+      status.currentTime,
+      status.duration,
+      repeat,
+      shuffle,
+      isLoading,
+      error,
+      settings.playbackSpeed,
+      volume,
+      setVolume,
+      sleepTimer,
+      play,
+      toggle,
+      pause,
+      next,
+      prev,
+      seek,
+      cycleRepeat,
+      toggleShuffle,
+      addToQueue,
+      addToQueueNext,
+      moveInQueue,
+      removeFromQueue,
+    ],
+  );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
@@ -252,7 +569,7 @@ const trackCacheKey = 'vensic.trackcache.v1';
 export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [library, setLibrary] = useState<Library>(emptyLibrary);
   const [ready, setReady] = useState(false);
-  const [cache, setCache] = useState<Record<string, Track>>({});
+  const [, setCache] = useState<Record<string, Track>>({});
 
   useEffect(() => {
     (async () => {
@@ -351,10 +668,14 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const pushRecent = useCallback(
     (track: Track) => {
       cacheTracks([track]);
-      const recent = [track, ...library.recent.filter((t) => t.id !== track.id)].slice(0, 30);
-      persist({ ...library, recent });
+      setLibrary((prev) => {
+        const recent = [track, ...prev.recent.filter((t) => t.id !== track.id)].slice(0, 30);
+        const next = { ...prev, recent };
+        AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
     },
-    [library, persist, cacheTracks],
+    [cacheTracks],
   );
 
   const value: LibraryContextValue = {

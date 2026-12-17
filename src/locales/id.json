@@ -1,0 +1,110 @@
+{
+  "common": {
+    "back": "Kembali",
+    "close": "Tutup",
+    "save": "Simpan",
+    "cancel": "Batal",
+    "loading": "Memuat...",
+    "error": "Kesalahan",
+    "retry": "Coba lagi",
+    "search": "Cari",
+    "settings": "Pengaturan",
+    "account": "Akun"
+  },
+  "nav": {
+    "home": "Beranda",
+    "search": "Cari",
+    "discover": "Jelajah",
+    "podcasts": "Podcast",
+    "library": "Pustaka"
+  },
+  "home": {
+    "greeting_morning": "Selamat pagi",
+    "greeting_afternoon": "Selamat siang",
+    "greeting_evening": "Selamat sore",
+    "greeting_night": "Selamat malam",
+    "ready": "Siap mendengarkan?",
+    "quick_picks": "Pilihan cepat",
+    "listen_again": "Dengarkan lagi",
+    "mix_for_you": "Mix untuk Anda",
+    "because_you_listened": "Karena Anda mendengarkan {{artist}}",
+    "trending_now": "Trending sekarang",
+    "mood": "Mood",
+    "continue_podcast": "Lanjutkan podcast",
+    "new_releases": "Rilisan baru"
+  },
+  "settings": {
+    "title": "Pengaturan",
+    "general": "Umum",
+    "language": "Bahasa",
+    "language_auto": "Otomatis (bahasa perangkat)",
+    "appearance": "Tampilan",
+    "audio": "Audio",
+    "account": "Akun & integrasi"
+  },
+  "account": {
+    "switch_account": "Ganti akun",
+    "manage_account": "Kelola akun",
+    "add_account": "Tambah akun",
+    "google_ytm": "Google / YouTube Music",
+    "spotify": "Spotify"
+  },
+  "player": {
+    "play": "Putar",
+    "pause": "Jeda",
+    "next": "Berikutnya",
+    "previous": "Sebelumnya"
+  },
+  "podcasts": {
+    "title": "Podcast",
+    "continue_listening": "Lanjutkan mendengarkan",
+    "your_shows": "Acara Anda",
+    "new_episodes": "Episode baru",
+    "recommended": "Rekomendasi",
+    "categories": "Kategori",
+    "popular_shows": "Acara populer",
+    "latest_episodes": "Episode terbaru"
+  },
+  "library": {
+    "title": "Pustaka",
+    "playlists": "Daftar putar",
+    "liked": "Disukai",
+    "recent": "Terbaru",
+    "local_music": "Musik lokal"
+  },
+  "moods": {
+    "relax": "Santai",
+    "focus": "Fokus",
+    "workout": "Olahraga",
+    "commute": "Perjalanan",
+    "party": "Pesta"
+  },
+  "onboarding": {
+    "welcome": "Selamat datang di Vensic",
+    "tagline": "Musikmu, caramu.",
+    "name_prompt": "Bagaimana kami memanggilmu?",
+    "name_placeholder": "Nama kamu",
+    "next": "Lanjut",
+    "skip": "Lewati",
+    "language_title": "Pilih bahasa",
+    "account_title": "Masuk (opsional)",
+    "account_desc": "Masuk dengan Google untuk rekomendasi personal, playlist, dan foto profil.",
+    "google": "Masuk dengan Google",
+    "continue_guest": "Lanjut tanpa akun",
+    "genres_title": "Pilih favoritmu",
+    "genres_desc": "Pilih genre atau artis yang kamu suka.",
+    "done_title": "Selamat datang, {{name}}",
+    "start": "Mulai mendengarkan"
+  },
+  "update": {
+    "title": "Update tersedia",
+    "version": "VENSIC versi {{version}}",
+    "update_now": "Perbarui sekarang",
+    "later": "Nanti",
+    "updating": "Memperbarui...",
+    "done": "VENSIC sudah versi {{version}}",
+    "check": "Cek update",
+    "up_to_date": "Sudah versi terbaru",
+    "whats_new": "Apa yang baru"
+  }
+}

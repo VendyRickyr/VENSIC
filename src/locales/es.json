@@ -1,0 +1,93 @@
+{
+  "common": {
+    "back": "Atrás",
+    "close": "Cerrar",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "loading": "Cargando...",
+    "error": "Error",
+    "retry": "Reintentar",
+    "search": "Buscar",
+    "settings": "Ajustes",
+    "account": "Cuenta"
+  },
+  "nav": {
+    "home": "Inicio",
+    "search": "Buscar",
+    "discover": "Descubrir",
+    "podcasts": "Podcasts",
+    "library": "Biblioteca"
+  },
+  "home": {
+    "greeting_morning": "Buenos días",
+    "greeting_afternoon": "Buenas tardes",
+    "greeting_evening": "Buenas noches",
+    "greeting_night": "Buenas noches",
+    "ready": "¿Listo para escuchar?",
+    "quick_picks": "Selección rápida",
+    "listen_again": "Volver a escuchar",
+    "mix_for_you": "Mix para ti",
+    "because_you_listened": "Porque escuchaste a {{artist}}",
+    "trending_now": "Tendencias ahora",
+    "mood": "Estado de ánimo",
+    "continue_podcast": "Continuar podcast",
+    "new_releases": "Nuevos lanzamientos"
+  },
+  "settings": {
+    "title": "Ajustes",
+    "general": "General",
+    "language": "Idioma",
+    "language_auto": "Automático (idioma del dispositivo)",
+    "appearance": "Apariencia",
+    "audio": "Audio",
+    "account": "Cuenta e integraciones"
+  },
+  "account": {
+    "switch_account": "Cambiar cuenta",
+    "manage_account": "Administrar cuenta",
+    "add_account": "Agregar cuenta",
+    "google_ytm": "Google / YouTube Music",
+    "spotify": "Spotify"
+  },
+  "player": {
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "next": "Siguiente",
+    "previous": "Anterior"
+  },
+  "podcasts": {
+    "title": "Podcasts",
+    "continue_listening": "Seguir escuchando",
+    "your_shows": "Tus programas",
+    "new_episodes": "Nuevos episodios",
+    "recommended": "Recomendado",
+    "categories": "Categorías",
+    "popular_shows": "Programas populares",
+    "latest_episodes": "Últimos episodios"
+  },
+  "library": {
+    "title": "Biblioteca",
+    "playlists": "Listas",
+    "liked": "Me gusta",
+    "recent": "Reciente",
+    "local_music": "Música local"
+  },
+  "moods": {
+    "relax": "Relajarse",
+    "focus": "Concentrarse",
+    "workout": "Ejercicio",
+    "commute": "Trayecto",
+    "party": "Fiesta"
+  },
+  "update": {
+    "title": "Update available",
+    "version": "VENSIC version {{version}}",
+    "update_now": "Update now",
+    "later": "Later",
+    "updating": "Updating...",
+    "done": "VENSIC is now version {{version}}",
+    "check": "Check for updates",
+    "up_to_date": "Already up to date",
+    "whats_new": "What's new"
+  }
+}

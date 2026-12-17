@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Modal, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Modal, ScrollView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { Track } from '../api/audius';
 import { useLibrary, usePlayer } from '../state';
 import { colors, radius, spacing } from '../theme';
+import { Glass } from './Glass';
 import { Artwork } from './Track';
+import { saveOffline, removeOffline, listOffline } from '../offline';
 
 export function TrackActionsSheet({
   track,
@@ -16,6 +18,17 @@ export function TrackActionsSheet({
   const { isLiked, toggleLike, playlists, addToPlaylist, createPlaylist } = useLibrary();
   const { addToQueue } = usePlayer();
   const [newName, setNewName] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  React.useEffect(() => {
+    let alive = true;
+    listOffline().then((idx) => {
+      if (alive) setSaved(Boolean(idx[track?.id ?? '']));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [track?.id]);
 
   if (!track) return null;
   const liked = isLiked(track.id);
@@ -23,8 +36,9 @@ export function TrackActionsSheet({
   return (
     <Modal visible={Boolean(track)} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
-          <View style={styles.handle} />
+        <Glass style={styles.sheet} radius={28}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={{ flex: 1 }}>
+            <View style={styles.handle} />
           <View style={styles.head}>
             <Artwork uri={track.artwork} size={52} />
             <View style={{ flex: 1 }}>
@@ -51,6 +65,20 @@ export function TrackActionsSheet({
               label="Add to queue"
               onPress={() => {
                 addToQueue(track);
+                onClose();
+              }}
+            />
+            <Action
+              icon={saved ? 'trash-outline' : 'download-outline'}
+              label={saved ? 'Remove download' : 'Save for offline'}
+              onPress={async () => {
+                try {
+                  if (saved) await removeOffline(track.id);
+                  else await saveOffline(track);
+                  setSaved(!saved);
+                } catch (e) {
+                  Alert.alert('Offline', e instanceof Error ? e.message : 'Gagal mengunduh');
+                }
                 onClose();
               }}
             />
@@ -94,6 +122,7 @@ export function TrackActionsSheet({
             </View>
           ) : null}
         </Pressable>
+        </Glass>
       </Pressable>
     </Modal>
   );
@@ -121,9 +150,6 @@ function Action({
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
     paddingBottom: spacing.xxl,
   },
   handle: {

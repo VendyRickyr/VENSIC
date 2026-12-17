@@ -6,8 +6,8 @@ export const colors = {
   text: '#FFFFFF',
   textDim: '#A0A0AC',
   textFaint: '#6E6E7A',
-  accent: '#1ED760',
-  accentDim: '#148F40',
+  accent: '#FB4A62',
+  accentDim: '#C93A50',
   danger: '#FF4D5E',
 };
 

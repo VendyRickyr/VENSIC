@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View,
   Text,
@@ -7,27 +8,103 @@ import {
   Pressable,
   Alert,
   Linking,
-  Switch,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Toggle as ToggleSwitch } from '../components/Toggle';
+import { Avatar } from '../components/Avatar';
+import { useAccount } from '../account';
 import { useLibrary, usePlayer, type SleepTimerOption } from '../state';
 import {
   QUALITY_LABELS,
   useSettings,
-  type AddonSource,
   type AudioQuality,
   type Language,
 } from '../settings';
-import { createT } from '../i18n';
+import { useTranslation } from 'react-i18next';
+import { AVAILABLE_LANGUAGES } from '../i18n';
+import { useUpdate, APP_VERSION as APP_VER } from '../update';
 import { colors, radius, spacing } from '../theme';
-import { Glass } from '../components/Glass';
+import { LinearGradient } from 'expo-linear-gradient';
 import { DEVELOPER } from '../components/DeveloperCredit';
 import { clearAllCaches } from '../cache';
 import { formatBytes } from '../offline';
+import { useAccountConnections } from '../accountConnections';
 
-const APP_VERSION = '1.0.0';
+
+
+type ServiceConfig = {
+  id: string;
+  name: string;
+  subtitle: string;
+  color: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  benefit: string;
+};
+
+const MUSIC_SERVICES: ServiceConfig[] = [
+  {
+    id: 'google-ytm',
+    name: 'Google / YouTube Music',
+    subtitle: 'Rekomendasi personal, playlist, dan riwayat',
+    color: '#FF0000',
+    icon: 'logo-youtube',
+    benefit: 'Hubungkan akun Google untuk rekomendasi personal, playlist, dan riwayat mendengar dari YouTube Music.',
+  },
+  {
+    id: 'spotify',
+    name: 'Spotify',
+    subtitle: 'Playlist dan Liked Songs dari akun Spotify',
+    color: '#1DB954',
+    icon: 'musical-notes',
+    benefit: 'Impor playlist dan lagu yang disukai dari akun Spotify Anda.',
+  },
+  {
+    id: 'tidal',
+    name: 'Tidal',
+    subtitle: 'Stream lossless FLAC (verifikasi sekali)',
+    color: '#00FFFF',
+    icon: 'radio',
+    benefit: 'Stream audio lossless FLAC dari Tidal dengan verifikasi sekali.',
+  },
+  {
+    id: 'qobuz',
+    name: 'Qobuz',
+    subtitle: 'Stream lossless FLAC/ALAC (verifikasi sekali)',
+    color: '#2B6CB0',
+    icon: 'disc',
+    benefit: 'Stream audio lossless FLAC/ALAC dari Qobuz dengan verifikasi sekali.',
+  },
+];
+
+const INTEGRATION_SERVICES: ServiceConfig[] = [
+  {
+    id: 'discord',
+    name: 'Discord Rich Presence',
+    subtitle: 'Tampilkan lagu yang diputar di status Discord',
+    color: '#5865F2',
+    icon: 'chatbubbles',
+    benefit: 'Tampilkan lagu yang sedang diputar sebagai status Rich Presence di Discord.',
+  },
+  {
+    id: 'lastfm',
+    name: 'Last.fm',
+    subtitle: 'Scrobbling riwayat dengar',
+    color: '#D51007',
+    icon: 'radio',
+    benefit: 'Scrobble riwayat mendengar Anda ke Last.fm.',
+  },
+  {
+    id: 'listenbrainz',
+    name: 'ListenBrainz',
+    subtitle: 'Scrobbling riwayat dengar',
+    color: '#2B2B2B',
+    icon: 'headset',
+    benefit: 'Scrobble riwayat mendengar Anda ke ListenBrainz.',
+  },
+];
 
 type PickerKey = 'language' | 'quality' | 'speed' | 'sleep' | 'crossfade';
 
@@ -74,20 +151,56 @@ type ScreenKey =
   | 'data'
   | 'advanced';
 
-export function SettingsScreen({ onBack }: { onBack: () => void }) {
+export function SettingsScreen({ onBack, initialScreen }: { onBack: () => void; initialScreen?: string | null }) {
   const { library } = useLibrary();
   const { settings, setSetting } = useSettings();
+  const { active } = useAccount();
+  const { update, checkNow, hasUpdate } = useUpdate();
   const { sleepTimer, setSleepTimer } = usePlayer();
-  const t = createT(settings.language);
+  const { t } = useTranslation();
 
   const [query, setQuery] = useState('');
-  const [screen, setScreen] = useState<ScreenKey | null>(null);
+  const [screen, setScreen] = useState<ScreenKey | null>((initialScreen as ScreenKey) ?? null);
   const [picker, setPicker] = useState<PickerKey | null>(null);
   const [offlineCount, setOfflineCount] = useState(0);
   const [offlineBytes, setOfflineBytes] = useState(0);
   const [addonOpen, setAddonOpen] = useState(false);
   const [addonUrl, setAddonUrl] = useState('');
   const [addonBusy, setAddonBusy] = useState(false);
+
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [spotifyConnecting, setSpotifyConnecting] = useState(false);
+  const [lbToken, setLbToken] = useState('');
+  const [lbEnabled, setLbEnabled] = useState(false);
+  const [lastfmUser, setLastfmUser] = useState('');
+  const [lastfmEnabled, setLastfmEnabled] = useState(false);
+  const [lbModalOpen, setLbModalOpen] = useState(false);
+  const [lastfmModalOpen, setLastfmModalOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
+  const [lastfmInput, setLastfmInput] = useState('');
+
+  const account = useAccountConnections();
+  const [connectTarget, setConnectTarget] = useState<ServiceConfig | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem('vensic.scrobble.v1');
+        if (raw) {
+          const p = JSON.parse(raw);
+          setLbToken(p.lbToken ?? '');
+          setLbEnabled(Boolean(p.lbEnabled && p.lbToken));
+          setLastfmUser(p.lastfmUser ?? '');
+          setLastfmEnabled(Boolean(p.lastfmEnabled && p.lastfmUser));
+        }
+      } catch {}
+    })();
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.setItem('vensic.scrobble.v1', JSON.stringify({ lbToken, lbEnabled, lastfmUser, lastfmEnabled })).catch(() => {});
+  }, [lbToken, lbEnabled, lastfmUser, lastfmEnabled]);
+  const [connecting, setConnecting] = useState(false);
 
   React.useEffect(() => {
     let alive = true;
@@ -146,24 +259,6 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const likedCount = Object.keys(library.liked).length;
   const playlistCount = library.playlists.length;
 
-  const toggleJioSaavn = () => {
-    if (settings.jiosaavnEnabled) {
-      Alert.alert('Nonaktifkan JioSaavn?', 'Hasil JioSaavn tidak akan muncul di pencarian.', [
-        { text: 'Batal', style: 'cancel' },
-        { text: 'Nonaktifkan', onPress: () => setSetting('jiosaavnEnabled', false) },
-      ]);
-      return;
-    }
-    Alert.alert(
-      'Aktifkan JioSaavn?',
-      'JioSaavn memakai API tidak resmi. Bisa mencocokkan versi lagu yang salah dan bisa berhenti bila API berubah.',
-      [
-        { text: 'Batal', style: 'cancel' },
-        { text: 'Aktifkan', onPress: () => setSetting('jiosaavnEnabled', true) },
-      ],
-    );
-  };
-
   const submitAddon = async () => {
     setAddonBusy(true);
     try {
@@ -181,17 +276,6 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     } finally {
       setAddonBusy(false);
     }
-  };
-
-  const removeAddon = (source: AddonSource) => {
-    Alert.alert('Hapus addon?', source.name, [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: () => setSetting('addons', settings.addons.filter((a) => a.url !== source.url)),
-      },
-    ]);
   };
 
   const userName = settings.userName || 'username';
@@ -280,7 +364,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         {filteredGroups.map((g, gi) => (
           <View key={gi}>
             {g.title ? <Text style={styles.groupLabel}>{g.title}</Text> : null}
-            <Glass style={styles.group} radius={20} intensity={30}>
+            <View style={styles.group}>
               {g.items.map((it, idx) => (
                 <React.Fragment key={it.key}>
                   {idx > 0 ? <Divider /> : null}
@@ -292,54 +376,241 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   />
                 </React.Fragment>
               ))}
-            </Glass>
+            </View>
           </View>
         ))}
 
-        <Text style={styles.footerTitle}>{DEVELOPER.app} · {APP_VERSION}</Text>
+        <Text style={styles.footerTitle}>{DEVELOPER.app} · {APP_VER}</Text>
         <Text style={styles.footerCredit}>Developed by {DEVELOPER.name}</Text>
         <View style={{ height: 130 }} />
       </ScrollView>
     </>
   );
 
+  const handleDisconnect = (service: ServiceConfig) => {
+    Alert.alert('Putuskan koneksi?', `Akun ${service.name} akan dilepas dari VENSIC.`, [
+      { text: 'Batal', style: 'cancel' },
+      {
+        text: 'Putuskan',
+        style: 'destructive',
+        onPress: () => account.disconnect(service.id),
+      },
+    ]);
+  };
+
+  const handleContinueConnect = async () => {
+    if (!connectTarget) return;
+    setConnecting(true);
+    try {
+      await account.connect(connectTarget.id);
+      setConnectTarget(null);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const renderServiceRow = (service: ServiceConfig, isLast: boolean) => {
+    const connected = account.isConnected(service.id);
+    const username = account.usernameOf(service.id);
+    return (
+      <React.Fragment key={service.id}>
+        <Pressable
+          onPress={() => {
+            if (connected) handleDisconnect(service);
+            else setConnectTarget(service);
+          }}
+          style={({ pressed }) => [styles.serviceRow, pressed && { transform: [{ scale: 0.98 }] }]}
+        >
+          <View style={[styles.serviceIconBox, { backgroundColor: service.color }]}>
+            <Ionicons name={service.icon} size={20} color="#FFFFFF" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.serviceName}>{service.name}</Text>
+            <Text style={styles.serviceSubtitle}>{service.subtitle}</Text>
+          </View>
+          {connected ? (
+            <View style={styles.statusConnected}>
+              <View style={styles.greenDot} />
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.statusText}>Terhubung</Text>
+                {username ? <Text style={styles.statusUser}>@{username}</Text> : null}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.connectBtn}>
+              <Text style={styles.connectBtnText}>Hubungkan</Text>
+            </View>
+          )}
+        </Pressable>
+        {!isLast ? <Divider /> : null}
+      </React.Fragment>
+    );
+  };
+
+  const displayName = (active?.name || settings.userName)?.trim() || 'Pengguna';
+  const displayUsername = settings.userName?.trim() || 'username';
+
+  const handleSpotifyConnect = async () => {
+    if (account.isConnected('spotify')) {
+      Alert.alert('Putuskan Spotify?', 'Akun Spotify akan dilepas.', [
+        { text: 'Batal', style: 'cancel' },
+        { text: 'Putuskan', style: 'destructive', onPress: () => account.disconnect('spotify') },
+      ]);
+      return;
+    }
+    setSpotifyConnecting(true);
+    await new Promise((r) => setTimeout(r, 1000));
+    await account.connect('spotify');
+    setSpotifyConnecting(false);
+  };
+
   const renderAccount = () => (
-    <>
-      {renderHeader('Akun & integrasi', () => setScreen(null))}
+    <View style={{ flex: 1 }}>
+    <LinearGradient colors={['#0d1512', '#000000']} style={{ flex: 1 }}>
+      <View style={styles.header}>
+        <Pressable onPress={() => setScreen(null)} hitSlop={12} style={styles.backCircle}>
+          <Ionicons name="chevron-back" size={20} color={colors.text} />
+        </Pressable>
+      </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Group label={t('sources')}>
-          {settings.addons.map((a) => (
-            <React.Fragment key={a.url}>
-              <AddonRow name={a.name} url={a.url} onRemove={() => removeAddon(a)} />
-              <Divider />
-            </React.Fragment>
-          ))}
-          <Row
-            icon="add-circle-outline"
-            label="Tambah addon"
-            value="Server HTTP"
-            accent
-            onPress={() => setAddonOpen(true)}
-          />
-          <Divider />
-          <Row
-            icon="musical-notes"
-            label="JioSaavn"
-            value={settings.jiosaavnEnabled ? 'Aktif' : 'Nonaktif'}
-            onPress={toggleJioSaavn}
-          />
-          <Divider />
-          <Row icon="logo-youtube" label="YouTube Music" value="Backend lokal" />
-          <Divider />
-          <Row icon="musical-notes-outline" label={t('music')} value="Audius · Archive" />
-          <Divider />
-          <Row icon="text-outline" label={t('lyrics')} value="LRCLIB" />
-          <Divider />
-          <Row icon="mic-outline" label={t('podcasts')} value="Apple · RSS" />
-        </Group>
+        <Text style={styles.groupLabelSmall}>AKUN</Text>
+        <View style={styles.groupCard}>
+          <View style={styles.accountRow}>
+            <Avatar size={44} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.accountName}>{displayName}</Text>
+              <Text style={styles.accountUsername}>@{displayUsername}</Text>
+            </View>
+            <Ionicons name="checkmark" size={20} color={colors.text} />
+          </View>
+          <View style={styles.acctDivider} />
+          <Pressable style={styles.acctMenuRow} onPress={() => setAddAccountOpen(true)}>
+            <View style={styles.rowIcon}>
+              <Ionicons name="add" size={20} color={colors.text} />
+            </View>
+            <Text style={styles.acctRowLabel}>Tambah akun</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+          </Pressable>
+          <View style={styles.acctDivider} />
+          <Pressable style={styles.centerRow} onPress={() => Alert.alert('Keluar', 'Keluar dari akun ini?', [
+            { text: 'Batal', style: 'cancel' },
+            { text: 'Keluar', style: 'destructive', onPress: () => {} },
+          ])}>
+            <Text style={styles.centerText}>Keluar</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.explain}>Akun Google dapat memiliki profil Pribadi dan Merek. Masing-masing memiliki perpustakaan dan histori sendiri.</Text>
+
+        <Text style={styles.groupLabelSmall}>SPOTIFY</Text>
+        <View style={styles.groupCard}>
+          <Pressable style={styles.acctMenuRow} onPress={handleSpotifyConnect} disabled={spotifyConnecting}>
+            <View style={[styles.rowIcon, { backgroundColor: '#1DB954' }]}>
+              <Ionicons name="musical-notes" size={18} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.acctRowLabel}>Spotify</Text>
+              <Text style={styles.acctRowSub}>
+                {account.isConnected('spotify') ? `@${account.usernameOf('spotify')}` : spotifyConnecting ? 'Menghubungkan...' : 'Ketuk untuk menghubungkan'}
+              </Text>
+            </View>
+            {account.isConnected('spotify') ? (
+              <Pressable onPress={() => account.disconnect('spotify')} style={styles.disconnectBtn}>
+                <Text style={styles.disconnectText}>Putuskan</Text>
+              </Pressable>
+            ) : (
+              <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+            )}
+          </Pressable>
+        </View>
+        <Text style={styles.explain}>Masuk untuk memuat playlist Anda. Pemutaran memakai YouTube Music.</Text>
+
+        <Text style={styles.groupLabelSmall}>SCROBBLING</Text>
+        <View style={styles.groupCard}>
+          <Pressable style={styles.acctMenuRow} onPress={() => { setTokenInput(lbToken); setLbModalOpen(true); }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.acctRowLabel}>ListenBrainz</Text>
+              <Text style={styles.acctRowSub}>{lbToken ? (lbEnabled ? 'Aktif' : 'Masukkan token untuk mengaktifkan') : 'Masukkan token untuk mengaktifkan'}</Text>
+            </View>
+            <Pressable onPress={() => { if (lbToken) setLbEnabled((v) => !v); }} style={[styles.toggle, (lbEnabled && !!lbToken) && styles.toggleOn, !lbToken && { opacity: 0.4 }]}>
+              <View style={[styles.toggleKnob, (lbEnabled && !!lbToken) && styles.toggleKnobOn]} />
+            </Pressable>
+          </Pressable>
+          <View style={styles.acctDivider} />
+          <Pressable style={styles.acctMenuRow} onPress={() => { setLastfmInput(lastfmUser); setLastfmModalOpen(true); }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.acctRowLabel}>Last.fm</Text>
+              <Text style={styles.acctRowSub}>{lastfmUser ? (lastfmEnabled ? `@${lastfmUser}` : 'Ketuk untuk masuk') : 'Ketuk untuk masuk'}</Text>
+            </View>
+            <Pressable onPress={() => { if (lastfmUser) setLastfmEnabled((v) => !v); }} style={[styles.toggle, (lastfmEnabled && !!lastfmUser) && styles.toggleOn, !lastfmUser && { opacity: 0.4 }]}>
+              <View style={[styles.toggleKnob, (lastfmEnabled && !!lastfmUser) && styles.toggleKnobOn]} />
+            </Pressable>
+          </Pressable>
+        </View>
+        <Text style={styles.explain}>Scrobble apa yang Anda dengarkan ke Last.fm dan ListenBrainz.</Text>
+
         <View style={{ height: 130 }} />
       </ScrollView>
-    </>
+      </LinearGradient>
+
+      <Modal visible={addAccountOpen} transparent animationType="fade" onRequestClose={() => setAddAccountOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setAddAccountOpen(false)}>
+          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+            <Text style={styles.sheetTitle}>Tambah akun</Text>
+            <Pressable style={styles.acctMenuRow} onPress={() => setAddAccountOpen(false)}>
+              <Ionicons name="logo-google" size={20} color={colors.text} />
+              <Text style={styles.acctRowLabel}>Google</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={lbModalOpen} transparent animationType="fade" onRequestClose={() => setLbModalOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setLbModalOpen(false)}>
+          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+            <Text style={styles.sheetTitle}>ListenBrainz token</Text>
+            <TextInput
+              style={styles.tokenInput}
+              value={tokenInput}
+              onChangeText={setTokenInput}
+              placeholder="Token"
+              placeholderTextColor={colors.textFaint}
+              secureTextEntry
+            />
+            <View style={styles.sheetActions}>
+              <Pressable onPress={() => setLbModalOpen(false)} style={styles.sheetCancel}>
+                <Text style={styles.sheetCancelText}>Batal</Text>
+              </Pressable>
+              <Pressable onPress={() => { setLbToken(tokenInput.trim()); setLbEnabled(Boolean(tokenInput.trim())); setLbModalOpen(false); }} style={styles.sheetPrimary}>
+                <Text style={styles.sheetPrimaryText}>Simpan</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={lastfmModalOpen} transparent animationType="fade" onRequestClose={() => setLastfmModalOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setLastfmModalOpen(false)}>
+          <Pressable style={styles.sheetCard} onPress={(e) => e.stopPropagation()}>
+            <Text style={styles.sheetTitle}>Masuk Last.fm</Text>
+            <TextInput
+              style={styles.tokenInput}
+              value={lastfmInput}
+              onChangeText={setLastfmInput}
+              placeholder="Username"
+              placeholderTextColor={colors.textFaint}
+            />
+            <View style={styles.sheetActions}>
+              <Pressable onPress={() => setLastfmModalOpen(false)} style={styles.sheetCancel}>
+                <Text style={styles.sheetCancelText}>Batal</Text>
+              </Pressable>
+              <Pressable onPress={() => { setLastfmUser(lastfmInput.trim()); setLastfmEnabled(Boolean(lastfmInput.trim())); setLastfmModalOpen(false); }} style={styles.sheetPrimary}>
+                <Text style={styles.sheetPrimaryText}>Simpan</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
   );
 
   const renderListenTogether = () => (
@@ -436,7 +707,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           <Row
             icon="language-outline"
             label={t('language')}
-            value={settings.language === 'en' ? 'English' : 'Bahasa Indonesia'}
+            value={settings.language === 'auto' ? t('language_auto') : (AVAILABLE_LANGUAGES.find((l) => l.code === settings.language)?.native ?? settings.language)}
             onPress={() => setPicker('language')}
           />
           <Divider />
@@ -481,6 +752,14 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             value={settings.automix}
             onChange={(v) => setSetting('automix', v)}
             hint="Mengatur transisi dan crossfade setiap lagu."
+          />
+          <Divider />
+          <Toggle
+            icon="videocam-off-outline"
+            label="Jangan putar video podcast"
+            value={settings.podcastVideoDisabled}
+            onChange={(v) => setSetting('podcastVideoDisabled', v)}
+            hint="Memaksa mode Audio pada pemutar podcast."
           />
           <Divider />
           <Row
@@ -557,7 +836,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           <Row
             icon="language-outline"
             label={t('language')}
-            value={settings.language === 'en' ? 'English' : 'Bahasa Indonesia'}
+            value={settings.language === 'auto' ? t('language_auto') : (AVAILABLE_LANGUAGES.find((l) => l.code === settings.language)?.native ?? settings.language)}
             onPress={() => setPicker('language')}
           />
           <Divider />
@@ -594,7 +873,25 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
       {renderHeader('Opsi lanjutan', () => setScreen(null))}
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Group label={t('about')}>
-          <Row icon="information-circle-outline" label={t('version')} value={APP_VERSION} />
+          <Row icon="information-circle-outline" label={t('version')} value={APP_VER} />
+          <Divider />
+          <Row
+            icon="refresh-outline"
+            label={t('update.check')}
+            value={hasUpdate ? (update?.version ?? '') : t('update.up_to_date')}
+            onPress={() => {
+              void checkNow().then(() => {
+                if (!hasUpdate) Alert.alert(t('update.up_to_date'));
+              });
+            }}
+          />
+          <Divider />
+          <Row
+            icon="reload-outline"
+            label="Ulangi onboarding"
+            value=""
+            onPress={() => setSetting('onboardingComplete', false)}
+          />
           <Divider />
           <Row icon="apps-outline" label="App" value={DEVELOPER.app} />
           <Divider />
@@ -654,8 +951,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         options={
           picker === 'language'
             ? [
-                { key: 'en', label: 'English' },
-                { key: 'id', label: 'Bahasa Indonesia' },
+                { key: 'auto', label: t('language_auto') },
+                ...AVAILABLE_LANGUAGES.map((l) => ({ key: l.code, label: l.native })),
               ]
             : picker === 'quality'
               ? QUALITY_OPTIONS
@@ -736,9 +1033,9 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   return (
     <>
       <Text style={styles.groupLabel}>{label}</Text>
-      <Glass style={styles.group} radius={20} intensity={30}>
+      <View style={styles.group}>
         {children}
-      </Glass>
+      </View>
     </>
   );
 }
@@ -757,7 +1054,7 @@ function MenuRow({
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.menuRow, pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] }]}
+      style={({ pressed }) => [styles.accountMenuRow, pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] }]}
     >
       <Ionicons name={icon} size={20} color={colors.text} />
       <View style={{ flex: 1 }}>
@@ -789,7 +1086,7 @@ function Row({
       style={({ pressed }) => [styles.row, pressed && onPress ? { opacity: 0.6 } : null]}
     >
       <Ionicons name={icon} size={18} color={accent ? colors.accent : colors.textDim} />
-      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={styles.accountRowLabel}>{label}</Text>
       {value ? (
         <Text style={[styles.rowValue, accent && { color: colors.accent }]} numberOfLines={1}>
           {value}
@@ -821,39 +1118,16 @@ function Toggle({
     <View style={styles.row}>
       <Ionicons name={icon} size={18} color={colors.textDim} />
       <View style={{ flex: 1 }}>
-        <Text style={styles.rowLabel}>{label}</Text>
+        <Text style={styles.accountRowLabel}>{label}</Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: colors.border, true: colors.accentDim }}
-        thumbColor={value ? colors.accent : '#8a8a95'}
-        ios_backgroundColor={colors.border}
-      />
-    </View>
-  );
-}
-
-function AddonRow({ name, url, onRemove }: { name: string; url: string; onRemove: () => void }) {
-  return (
-    <View style={styles.row}>
-      <Ionicons name="extension-puzzle-outline" size={18} color={colors.textDim} />
-      <View style={{ flex: 1 }}>
-        <Text style={styles.rowLabel}>{name}</Text>
-        <Text style={styles.hint} numberOfLines={1}>
-          {url}
-        </Text>
-      </View>
-      <Pressable onPress={onRemove} hitSlop={10}>
-        <Ionicons name="trash-outline" size={17} color={colors.danger} />
-      </Pressable>
+      <ToggleSwitch value={value} onChange={onChange} accessibilityLabel={label} />
     </View>
   );
 }
 
 function Divider() {
-  return <View style={styles.divider} />;
+  return <View style={styles.accountDivider} />;
 }
 
 function OptionPicker({
@@ -915,6 +1189,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: { color: colors.text, fontSize: 26, fontWeight: '800', flex: 1, letterSpacing: -0.5 },
+  headerTitleAccount: { color: colors.text, fontSize: 28, fontWeight: '800', flex: 1, letterSpacing: -0.5 },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -942,8 +1217,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     marginLeft: spacing.xs,
   },
-  group: { paddingHorizontal: spacing.md },
-  menuRow: {
+  group: { paddingHorizontal: spacing.md, backgroundColor: '#1c1c1e', borderRadius: 20, overflow: 'hidden', marginHorizontal: spacing.lg },
+  accountMenuRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -957,10 +1232,10 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingVertical: spacing.md,
   },
-  rowLabel: { color: colors.text, fontSize: 14, flex: 1 },
+  accountRowLabel: { color: colors.text, fontSize: 14, flex: 1 },
   rowValue: { color: colors.textDim, fontSize: 12, maxWidth: 150 },
   hint: { color: colors.textFaint, fontSize: 10.5, marginTop: 2, lineHeight: 14 },
-  divider: {
+  accountDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: 'rgba(255,255,255,0.10)',
     marginLeft: spacing.md + 18,
@@ -1026,4 +1301,110 @@ const styles = StyleSheet.create({
   },
   addonCancel: { color: colors.textDim, fontSize: 14, fontWeight: '700' },
   addonSubmit: { color: colors.accent, fontSize: 14, fontWeight: '800' },
+  profileCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  avatar: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.accentDim,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: colors.text, fontSize: 26, fontWeight: '800' },
+  profileName: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  profileUsername: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  profileStatus: { color: colors.accent, fontSize: 12, fontWeight: '700', marginTop: 4 },
+  serviceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  serviceIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serviceName: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  serviceSubtitle: { color: colors.textDim, fontSize: 13, marginTop: 2 },
+  statusConnected: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  greenDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
+  },
+  statusText: { color: '#22C55E', fontSize: 12, fontWeight: '700' },
+  statusUser: { color: colors.textDim, fontSize: 11, marginTop: 1 },
+  connectBtn: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  connectBtnText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  sheetCard: {
+    width: '100%',
+    backgroundColor: colors.surfaceHigh,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    gap: spacing.sm,
+    alignItems: 'center',
+  },
+  sheetTitle: { color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  sheetBody: { color: colors.textDim, fontSize: 14, textAlign: 'center', lineHeight: 20, marginBottom: spacing.md },
+  sheetActions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    width: '100%',
+    justifyContent: 'flex-end',
+  },
+  sheetCancel: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  sheetCancelText: { color: colors.textDim, fontSize: 14, fontWeight: '700' },
+  sheetPrimary: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.full,
+    minWidth: 120,
+    alignItems: 'center',
+  },
+  sheetPrimaryText: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  groupLabelSmall: { color: colors.textFaint, fontSize: 13, fontWeight: '700', letterSpacing: 1, marginHorizontal: spacing.lg, marginTop: spacing.lg, marginBottom: spacing.xs },
+  groupCard: { marginHorizontal: spacing.lg, backgroundColor: '#1c1c1e', borderRadius: 20, overflow: 'hidden' },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg, minHeight: 56 },
+  accountAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  accountAvatarText: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  accountName: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  accountUsername: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  acctDivider: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.08)', marginLeft: 72 },
+  acctMenuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg, minHeight: 56 },
+  rowIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  acctRowLabel: { color: colors.text, fontSize: 16, fontWeight: '600', flex: 1 },
+  acctRowSub: { color: colors.textDim, fontSize: 13, marginTop: 2 },
+  centerRow: { padding: spacing.lg, minHeight: 56, alignItems: 'center', justifyContent: 'center' },
+  centerText: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  explain: { color: colors.textDim, fontSize: 14, marginHorizontal: spacing.lg, marginTop: spacing.sm, marginBottom: spacing.md },
+  toggle: { width: 44, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.15)', padding: 2, justifyContent: 'center' },
+  toggleOn: { backgroundColor: '#22C55E' },
+  toggleKnob: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' },
+  toggleKnobOn: { alignSelf: 'flex-end' },
+  tokenInput: { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: spacing.md, color: colors.text, fontSize: 15 },
+  disconnectBtn: { paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.1)' },
+  disconnectText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  addOption: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, padding: spacing.sm, borderRadius: 16 },
 });

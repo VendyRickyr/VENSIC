@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 2 });
+await page.goto('http://localhost:8081', { waitUntil: 'networkidle', timeout: 180000 });
+await page.waitForTimeout(14000);
+await page.mouse.click(412 * 0.93, 892 * 0.07);
+await page.waitForTimeout(4500);
+await page.mouse.move(206, 600);
+await page.mouse.wheel(0, 1400);
+await page.waitForTimeout(2500);
+await page.screenshot({ path: 'final-3-settings-bottom.png' });
+await browser.close();

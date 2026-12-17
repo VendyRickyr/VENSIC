@@ -1,0 +1,93 @@
+{
+  "common": {
+    "back": "戻る",
+    "close": "閉じる",
+    "save": "保存",
+    "cancel": "キャンセル",
+    "loading": "読み込み中...",
+    "error": "エラー",
+    "retry": "再試行",
+    "search": "検索",
+    "settings": "設定",
+    "account": "アカウント"
+  },
+  "nav": {
+    "home": "ホーム",
+    "search": "検索",
+    "discover": "発見",
+    "podcasts": "ポッドキャスト",
+    "library": "ライブラリ"
+  },
+  "home": {
+    "greeting_morning": "おはようございます",
+    "greeting_afternoon": "こんにちは",
+    "greeting_evening": "こんばんは",
+    "greeting_night": "おやすみなさい",
+    "ready": "聴く準備はいいですか？",
+    "quick_picks": "クイックピック",
+    "listen_again": "もう一度聴く",
+    "mix_for_you": "あなたへのミックス",
+    "because_you_listened": "{{artist}}を聴いたので",
+    "trending_now": "今トレンド",
+    "mood": "ムード",
+    "continue_podcast": "ポッドキャストを続ける",
+    "new_releases": "新着リリース"
+  },
+  "settings": {
+    "title": "設定",
+    "general": "一般",
+    "language": "言語",
+    "language_auto": "自動 (デバイスの言語)",
+    "appearance": "外観",
+    "audio": "オーディオ",
+    "account": "アカウントと連携"
+  },
+  "account": {
+    "switch_account": "アカウントを切り替え",
+    "manage_account": "アカウント管理",
+    "add_account": "アカウントを追加",
+    "google_ytm": "Google / YouTube Music",
+    "spotify": "Spotify"
+  },
+  "player": {
+    "play": "再生",
+    "pause": "一時停止",
+    "next": "次へ",
+    "previous": "前へ"
+  },
+  "podcasts": {
+    "title": "ポッドキャスト",
+    "continue_listening": "聴き続ける",
+    "your_shows": "あなたの番組",
+    "new_episodes": "新着エピソード",
+    "recommended": "おすすめ",
+    "categories": "カテゴリ",
+    "popular_shows": "人気番組",
+    "latest_episodes": "最新エピソード"
+  },
+  "library": {
+    "title": "ライブラリ",
+    "playlists": "プレイリスト",
+    "liked": "お気に入り",
+    "recent": "最近",
+    "local_music": "ローカル音楽"
+  },
+  "moods": {
+    "relax": "リラックス",
+    "focus": "集中",
+    "workout": "ワークアウト",
+    "commute": "移動",
+    "party": "パーティー"
+  },
+  "update": {
+    "title": "Update available",
+    "version": "VENSIC version {{version}}",
+    "update_now": "Update now",
+    "later": "Later",
+    "updating": "Updating...",
+    "done": "VENSIC is now version {{version}}",
+    "check": "Check for updates",
+    "up_to_date": "Already up to date",
+    "whats_new": "What's new"
+  }
+}

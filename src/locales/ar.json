@@ -1,0 +1,93 @@
+{
+  "common": {
+    "back": "رجوع",
+    "close": "إغلاق",
+    "save": "حفظ",
+    "cancel": "إلغاء",
+    "loading": "جارٍ التحميل...",
+    "error": "خطأ",
+    "retry": "إعادة المحاولة",
+    "search": "بحث",
+    "settings": "الإعدادات",
+    "account": "الحساب"
+  },
+  "nav": {
+    "home": "الرئيسية",
+    "search": "بحث",
+    "discover": "اكتشف",
+    "podcasts": "البودكاست",
+    "library": "المكتبة"
+  },
+  "home": {
+    "greeting_morning": "صباح الخير",
+    "greeting_afternoon": "مساء الخير",
+    "greeting_evening": "مساء الخير",
+    "greeting_night": "تصبح على خير",
+    "ready": "مستعد للاستماع؟",
+    "quick_picks": "اختيارات سريعة",
+    "listen_again": "استمع مرة أخرى",
+    "mix_for_you": "مزيج لك",
+    "because_you_listened": "لأنك استمعت إلى {{artist}}",
+    "trending_now": "الرائج الآن",
+    "mood": "المزاج",
+    "continue_podcast": "متابعة البودكاست",
+    "new_releases": "الإصدارات الجديدة"
+  },
+  "settings": {
+    "title": "الإعدادات",
+    "general": "عام",
+    "language": "اللغة",
+    "language_auto": "تلقائي (لغة الجهاز)",
+    "appearance": "المظهر",
+    "audio": "الصوت",
+    "account": "الحساب والتكامل"
+  },
+  "account": {
+    "switch_account": "تبديل الحساب",
+    "manage_account": "إدارة الحساب",
+    "add_account": "إضافة حساب",
+    "google_ytm": "Google / YouTube Music",
+    "spotify": "Spotify"
+  },
+  "player": {
+    "play": "تشغيل",
+    "pause": "إيقاف مؤقت",
+    "next": "التالي",
+    "previous": "السابق"
+  },
+  "podcasts": {
+    "title": "البودكاست",
+    "continue_listening": "متابعة الاستماع",
+    "your_shows": "برامجك",
+    "new_episodes": "حلقات جديدة",
+    "recommended": "موصى به",
+    "categories": "الفئات",
+    "popular_shows": "برامج شائعة",
+    "latest_episodes": "أحدث الحلقات"
+  },
+  "library": {
+    "title": "المكتبة",
+    "playlists": "قوائم تشغيل",
+    "liked": "إعجاب",
+    "recent": "حديث",
+    "local_music": "موسيقى محلية"
+  },
+  "moods": {
+    "relax": "استرخاء",
+    "focus": "تركيز",
+    "workout": "تمرين",
+    "commute": "تنقل",
+    "party": "حفلة"
+  },
+  "update": {
+    "title": "Update available",
+    "version": "VENSIC version {{version}}",
+    "update_now": "Update now",
+    "later": "Later",
+    "updating": "Updating...",
+    "done": "VENSIC is now version {{version}}",
+    "check": "Check for updates",
+    "up_to_date": "Already up to date",
+    "whats_new": "What's new"
+  }
+}

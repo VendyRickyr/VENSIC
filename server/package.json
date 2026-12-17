@@ -1,0 +1,13 @@
+{
+  "name": "vensic-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "des.js": "^1.1.0",
+    "youtubei.js": "^18.3.0"
+  }
+}

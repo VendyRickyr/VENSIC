@@ -10,12 +10,12 @@ export function Artwork({
   size,
   rounded = radius.sm,
 }: {
-  uri: string | null;
+  uri: string | number | null;
   size: number;
   rounded?: number;
 }) {
   return uri ? (
-    <Image source={{ uri }} style={{ width: size, height: size, borderRadius: rounded }} />
+    <Image source={typeof uri === 'number' ? uri : { uri }} style={{ width: size, height: size, borderRadius: rounded }} />
   ) : (
     <View
       style={[

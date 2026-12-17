@@ -9,12 +9,14 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { usePlayer } from '../state';
+import { getPodcastEpisode } from '../podcastService';
 import { colors, radius, spacing } from '../theme';
 import { Artwork } from './Track';
 import { Glass } from './Glass';
 
 export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
-  const { current, isPlaying, toggle, next, position, duration, isLoading } = usePlayer();
+  const { current, isPlaying, toggle, next, seek, position, duration, isLoading } = usePlayer();
+  const isPodcast = Boolean(getPodcastEpisode(current?.id ?? ''));
 
   const progress = useSharedValue(0);
   useEffect(() => {
@@ -29,7 +31,7 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
   return (
     <Animated.View entering={FadeInUp.duration(300)} exiting={FadeOutDown.duration(200)}>
       <Pressable onPress={onOpen}>
-        <Glass style={styles.wrap} radius={radius.md} intensity={45}>
+        <Glass style={styles.wrap} radius={20}>
           <View style={styles.progressTrack}>
             <Animated.View style={[styles.progressFill, barStyle]} />
           </View>
@@ -50,9 +52,15 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
                 <Ionicons name={isPlaying ? 'pause' : 'play'} size={22} color={colors.text} />
               </Pressable>
             )}
-            <Pressable onPress={next} hitSlop={12} style={styles.iconBtn}>
-              <Ionicons name="play-skip-forward" size={20} color={colors.text} />
-            </Pressable>
+            {isPodcast ? (
+              <Pressable onPress={() => seek(Math.min(duration, position + 30))} hitSlop={12} style={styles.iconBtn}>
+                <Ionicons name="play-forward" size={20} color={colors.text} />
+              </Pressable>
+            ) : (
+              <Pressable onPress={next} hitSlop={12} style={styles.iconBtn}>
+                <Ionicons name="play-skip-forward" size={20} color={colors.text} />
+              </Pressable>
+            )}
           </View>
         </Glass>
       </Pressable>

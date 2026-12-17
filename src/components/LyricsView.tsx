@@ -16,20 +16,24 @@ import Animated, {
   Easing,
 } from 'react-native-reanimated';
 import type { ScrollViewInstance } from 'react-native';
-import { activeLineIndex, fetchLyrics, type Lyrics } from '../lyrics';
+import { activeLineIndex, fetchLyrics, type LyricWord, type Lyrics } from '../lyrics';
 import { colors, spacing } from '../theme';
 
 const LINE_HEIGHT = 38;
-const VISIBLE_PAD = 3;
 
 function Line({
   text,
+  words,
+  clock,
   index,
   activeIndex,
   fallback,
   onPress,
 }: {
   text: string;
+  words?: LyricWord[];
+  /** Current playback time (+ offset) in seconds, for word highlighting. */
+  clock?: number;
   index: number;
   activeIndex: number;
   fallback?: boolean;
@@ -67,7 +71,19 @@ function Line({
         ]}
         numberOfLines={2}
       >
-        {text}
+        {index === activeIndex && !fallback && words?.length ? (
+          words.map((w, i) => (
+            <Text
+              key={i}
+              style={clock != null && w.time <= clock + 0.12 ? styles.wordLit : styles.wordDim}
+            >
+              {w.text}
+              {w.space && i < words.length - 1 ? ' ' : ''}
+            </Text>
+          ))
+        ) : (
+          text
+        )}
       </Animated.Text>
     </Pressable>
   );
@@ -78,12 +94,15 @@ export function LyricsView({
   artist,
   duration,
   position,
+  offset = 0,
   onSeekLine,
 }: {
   title: string;
   artist: string;
   duration: number;
   position: number;
+  /** seconds added to the clock so lyrics can be nudged earlier/later */
+  offset?: number;
   onSeekLine?: (t: number) => void;
 }) {
   const [lyrics, setLyrics] = useState<Lyrics | null | undefined>(undefined);
@@ -92,7 +111,9 @@ export function LyricsView({
 
   useEffect(() => {
     let cancelled = false;
-    setLyrics(undefined);
+    queueMicrotask(() => {
+      if (!cancelled) setLyrics(undefined);
+    });
     fetchLyrics(title, artist, duration)
       .then((res) => {
         if (!cancelled) setLyrics(res);
@@ -106,7 +127,8 @@ export function LyricsView({
   }, [title, artist, duration]);
 
   const lines = lyrics?.synced ?? [];
-  const active = activeLineIndex(lines, position);
+  const clock = Math.max(0, position + offset);
+  const active = activeLineIndex(lines, clock);
 
   const scrollTo = useCallback(
     (index: number) => {
@@ -135,7 +157,7 @@ export function LyricsView({
       <View style={styles.state}>
         <Text style={styles.stateText}>No lyrics found for this track.</Text>
         <Text style={styles.stateHint}>
-          Audius is an independent catalog — many uploads aren&apos;t in the LRCLIB database.
+          The lyric sources (BetterLyrics, LyricsPlus, Unison, LRCLIB) don&apos;t have this track yet.
         </Text>
       </View>
     );
@@ -154,13 +176,18 @@ export function LyricsView({
             <Line
               key={`${i}-${l.time}`}
               text={l.text}
+              words={l.words}
+              clock={clock}
               index={i}
               activeIndex={active}
               onPress={onSeekLine ? () => onSeekLine(l.time) : undefined}
             />
           ))}
         </ScrollView>
-        <Text style={styles.credit}>Lyrics · LRCLIB</Text>
+        <Text style={styles.credit}>
+          Lyrics · {lyrics.source}
+          {lyrics.wordSync ? ' · word sync' : ''}
+        </Text>
       </View>
     );
   }
@@ -173,7 +200,7 @@ export function LyricsView({
       showsVerticalScrollIndicator={false}
     >
       <Line text={lyrics.plain ?? ''} index={0} activeIndex={0} fallback />
-      <Text style={styles.credit}>Lyrics · LRCLIB (not time-synced)</Text>
+      <Text style={styles.credit}>Lyrics · {lyrics.source} (not time-synced)</Text>
     </ScrollView>
   );
 }
@@ -189,6 +216,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   lineActive: { color: '#FFFFFF', fontWeight: '800' },
+  wordDim: { color: 'rgba(255,255,255,0.45)' },
+  wordLit: { color: '#FFFFFF' },
   state: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl },
   stateText: { color: colors.textDim, fontSize: 13, textAlign: 'center' },
   stateHint: { color: colors.textFaint, fontSize: 11, textAlign: 'center', lineHeight: 16 },
